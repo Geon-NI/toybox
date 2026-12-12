@@ -1,9 +1,8 @@
-/* ipcrm.c - remove msg que, sem or shared memory
+/* ipcrm.c - remove System V IPC resources
  *
  * Copyright 2014 Ashwini Kumar <ak.ashwini1981@gmail.com>
  *
  * See http://pubs.opengroup.org/onlinepubs/9699919799/utilities/ipcrm.html
-
 
 USE_IPCRM(NEWTOY(ipcrm, "m*M*s*S*q*Q*", TOYFLAG_USR|TOYFLAG_BIN))
 
@@ -11,12 +10,14 @@ config IPCRM
   bool "ipcrm"
   default n
   help
-    usage: ipcrm [ [-q msqid] [-m shmid] [-s semid]
-              [-Q msgkey] [-M shmkey] [-S semkey] ... ]
+    usage: ipcrm [-m SHMID] [-q MSQID] [-s SEMID] [-M KEY] [-Q KEY] [-S KEY] ...
+           ipcrm {shm|msg|sem} ID...
 
-    -mM Remove memory segment after last detach
+    Remove System V IPC resources by ID (lowercase) or key (uppercase).
+
+    -mM Remove shared memory segment after last detach
     -qQ Remove message queue
-    -sS Remove semaphore
+    -sS Remove semaphore array
 */
 
 #define FOR_ipcrm
@@ -35,54 +36,64 @@ GLOBALS(
   struct arg_list *mid;
 )
 
-static void do_ipcrm(int key, int ipc, char *name)
-{
-  char *c;
-  int id, ret = 0;
+enum { SHM, MSG, SEM };
 
-  id = strtol(name, &c, 0);
-  if (*c) {
-    error_msg("invalid number :%s", name);
+static void do_ipcrm(int type, int key, char *arg)
+{
+  char *end;
+  long long n = estrtol(arg, &end, 0);
+  int id, rc;
+
+  // Linux key_t is signed, but ipcs displays all 32 bits in hex.
+  if (errno || end==arg || *end || isspace(*arg) ||
+      (key ? n<INT_MIN || n>UINT_MAX : *arg=='-' || n>INT_MAX)) {
+    error_msg("invalid %s: %s", key ? "key" : "id", arg);
     return;
   }
 
   if (key) {
-    if (id == IPC_PRIVATE) {
-      error_msg("illegal key (%s)", name);
+    if (n == IPC_PRIVATE) {
+      error_msg("illegal key (%s)", arg);
       return;
     }
-    id = ((ipc == 1)?shmget(id, 0, 0) :
-         (ipc == 2)? msgget(id, 0): semget(id, 0, 0));
+    if (type == SHM) id = shmget((key_t)n, 0, 0);
+    else if (type == MSG) id = msgget((key_t)n, 0);
+    else id = semget((key_t)n, 0, 0);
     if (id < 0) {
-      perror_msg("key (%s)", name);
+      perror_msg("key (%s)", arg);
       return;
     }
-  }
+  } else id = n;
 
-  if (ipc == 1) ret = shmctl(id, IPC_RMID, NULL);
-  else if (ipc == 2) ret = msgctl(id, IPC_RMID, NULL);
-  else if (ipc == 3) ret = semctl(id, 0, IPC_RMID, NULL);
+  if (type == SHM) rc = shmctl(id, IPC_RMID, 0);
+  else if (type == MSG) rc = msgctl(id, IPC_RMID, 0);
+  else rc = semctl(id, 0, IPC_RMID);
+  if (rc < 0) perror_msg("%s (%s)", key ? "key" : "id", arg);
+}
 
-  if (ret < 0) perror_msg("%s (%s)", ((key)? "key": "id"), name);
+static void remove_list(int type, struct arg_list *keys, struct arg_list *ids)
+{
+  for (; keys; keys = keys->next) do_ipcrm(type, 1, keys->arg);
+  for (; ids; ids = ids->next) do_ipcrm(type, 0, ids->arg);
 }
 
 void ipcrm_main(void)
 {
-  ++toys.argv;
-  if (toys.optc && (!strcmp(*toys.argv, "shm") ||
-        !strcmp(*toys.argv, "sem") || !strcmp(*toys.argv, "msg"))) {
-    int t = (toys.argv[0][1] == 'h')? 1 : (toys.argv[0][1] == 's')? 2:3;
+  if (toys.optc) {
+    char **args = toys.optargs;
+    int type;
 
-    while (*(++toys.argv)) do_ipcrm(0, t, *toys.argv);
+    if (toys.optflags) help_exit("cannot mix options and operands");
+    if (!strcmp(*args, "shm")) type = SHM;
+    else if (!strcmp(*args, "msg")) type = MSG;
+    else if (!strcmp(*args, "sem")) type = SEM;
+    else help_exit("unknown type: %s", *args);
+
+    if (toys.optc<2) help_exit("missing id");
+    while (*++args) do_ipcrm(type, 0, *args);
   } else {
-    struct arg_list *tmp;
-
-    for (tmp = TT.mkey; tmp; tmp = tmp->next) do_ipcrm(1, 1, tmp->arg);
-    for (tmp = TT.mid; tmp; tmp = tmp->next) do_ipcrm(0, 1, tmp->arg);
-    for (tmp = TT.qkey; tmp; tmp = tmp->next) do_ipcrm(1, 2, tmp->arg);
-    for (tmp = TT.qid; tmp; tmp = tmp->next) do_ipcrm(0, 2, tmp->arg);
-    for (tmp = TT.skey; tmp; tmp = tmp->next) do_ipcrm(1, 3, tmp->arg);
-    for (tmp = TT.sid; tmp; tmp = tmp->next) do_ipcrm(0, 3, tmp->arg);
-    if (toys.optc) help_exit("unknown argument: %s", *toys.optargs);
+    remove_list(SHM, TT.mkey, TT.mid);
+    remove_list(MSG, TT.qkey, TT.qid);
+    remove_list(SEM, TT.skey, TT.sid);
   }
 }

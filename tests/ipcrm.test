@@ -1,0 +1,58 @@
+#!/bin/bash
+
+[ -f testing.sh ] && . testing.sh
+
+testcmd "help" "--help | grep -c '^usage: ipcrm '" "1\n" "" ""
+for args in "-z" "shm" "sem" "msg" "bogus"; do
+  testcmd "reject $args" "$args >/dev/null 2>&1; echo \$?" "1\n" "" ""
+done
+
+. "$FILES/ipc.sh"
+for pair in "m shm" "s sem" "q msg"; do
+  set -- $pair
+  ipc_test "$2 by ID" "$1" "$2" "" '
+    "$0" -"$opt" "$id"
+    [ "$(present)" = 0 ]
+    rc=0
+    "$0" -"$opt" "$id" 2>err || rc=$?
+    [ "$rc" = 1 ]
+    grep -q "id ($id)" err'
+  ipc_test "$2 by key" "$1" "$2" key '
+    "$0" -"${opt^^}" 0x80000001
+    [ "$(present)" = 0 ]'
+  ipc_test "$2 positional" "$1" "$2" "" '
+    "$0" "$type" "$id"
+    [ "$(present)" = 0 ]'
+done
+
+ipc_test "missing key" q msg key '
+  /usr/bin/ipcrm -q "$id"
+  rc=0
+  "$0" -Q 0x80000001 2>err || rc=$?
+  [ "$rc" = 1 ]
+  grep -q "key (0x80000001)" err'
+ipc_test "signed key" q msg key '
+  "$0" -Q -2147483647
+  [ "$(present)" = 0 ]'
+ipc_test "reject mixed syntax before removing" m shm "" '
+  rc=0
+  "$0" -m "$id" shm "$id" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  [ "$(present)" = 1 ]'
+
+for n in "" 1x -1 -0 2147483648 4294967296 999999999999999999999; do
+  ipc_test "invalid ID '$n'" m shm "" '
+    rc=0
+    "$0" -m "$arg" 2>err || rc=$?
+    [ "$rc" = 1 ]
+    grep -q "invalid id:" err
+    [ "$(present)" = 1 ]' "$n"
+done
+for n in 0 -2147483649 0x100000000; do
+  ipc_test "invalid key $n" q msg key '
+    rc=0
+    "$0" -Q "$arg" 2>err || rc=$?
+    [ "$rc" = 1 ]
+    grep -Eq "(illegal|invalid) key" err
+    [ "$(present)" = 1 ]' "$n"
+done
