@@ -1,0 +1,62 @@
+#!/bin/bash
+
+[ -f testing.sh ] && . testing.sh
+
+testcmd "-n" "-n kernel.ostype" "$(cat /proc/sys/kernel/ostype)\n" "" ""
+testcmd "-N" "-N kernel.ostype" "kernel.ostype\n" "" ""
+testcmd "-e" "-e toybox.missing 2>&1; echo \$?" "0\n" "" ""
+testcmd "-w needs value" "-w kernel.ostype 2>/dev/null || echo err" "err\n" "" ""
+testcmd "-p missing" "-p missing 2>/dev/null || echo err" "err\n" "" ""
+touch empty
+testcmd "-p empty" "-p empty; echo \$?" "0\n" "" ""
+testcmd "-p comments" "-p input; echo \$?" "0\n" "  # one\n; two\n\n" ""
+
+# Only run writes inside a private root with ordinary files for /proc/sys.
+ns=
+if [ "$UID" != 0 ]; then
+  ns="unshare -r"
+  $ns true 2>/dev/null || SKIP=999
+fi
+fake() { $ns chroot root /sysctl "$@"; }
+mkdir root || exit 1
+mkdir -p root/proc/sys/test
+cp -L "$C" root/sysctl
+for lib in $(ldd "$C" 2>/dev/null | grep -o '/[^ ]*'); do
+  cp -L --parents "$lib" root
+done
+printf 0 > root/proc/sys/test/key
+
+testing "-a" "fake -a" "test.key = 0\n" "" ""
+testing "-A" "fake -A" "test.key = 0\n" "" ""
+testing "-w" "fake -w test.key=8" "test.key = 8\n" "" ""
+testing "--system missing files" 'fake --system; echo $?' "0\n" "" ""
+testing "--system with -p" "fake --system -p 2>/dev/null || echo err" "err\n" "" ""
+testing "--system with -a" "fake -a --system 2>/dev/null || echo err" "err\n" "" ""
+testing "--system with key" "fake --system test.key 2>/dev/null || echo err" "err\n" "" ""
+
+mkdir -p root/{etc,run,usr/local/lib,usr/lib,lib}/sysctl.d
+echo test.key=0 > root/etc/sysctl.d/.hidden.conf
+echo test.key=9 > root/usr/lib/sysctl.d/30-dup.conf
+echo test.key=8 > root/run/sysctl.d/30-dup.conf
+printf ' # comment\n; skip\n\n test.key = 3 \n' > root/etc/sysctl.d/30-dup.conf
+echo test.key=1 > root/lib/sysctl.d/10-first.conf
+echo test.key=2 > root/usr/local/lib/sysctl.d/20-local.conf
+echo test.key=4 > root/usr/lib/sysctl.d/40-vendor.conf
+echo test.key=5 > root/run/sysctl.d/50-run.conf
+echo test.key=9 > root/etc/sysctl.d/60-ignore.conf.bak
+touch root/etc/sysctl.d/70-empty.conf
+echo test.key=9 > root/usr/lib/sysctl.d/70-empty.conf
+ln -s 70-empty.conf root/etc/sysctl.d/80-mask.conf
+echo test.key=9 > root/lib/sysctl.d/80-mask.conf
+echo test.key=6 > root/etc/sysctl.conf
+testing "--system order and precedence" 'fake -n --system; echo $?' \
+  "0\n1\n2\n3\n4\n5\n6\n0\n" "" ""
+printf 0 > root/proc/sys/test/key
+testing "--system quiet" "fake -q --system && cat root/proc/sys/test/key" "6" "" ""
+testing "-p default" "fake -p" "test.key = 6\n" "" ""
+testing "-p file" "fake -p /etc/sysctl.d/30-dup.conf" "test.key = 3\n" "" ""
+printf 'bad\n=empty\nmissing.key=1\ntest.key=7\n' > root/etc/sysctl.d/01-bad.conf
+testing "--system continues after errors" 'fake -n --system 2>/dev/null; echo $?' \
+  "0\n7\n1\n2\n3\n4\n5\n6\n1\n" "" ""
+rm -rf root
+rm -f empty

@@ -14,7 +14,7 @@ env:
   TEAM_TESTS: fdstat column lsof netstat vmstat pwdx free pmap sysctl envsubst ipcs ipcrm w ulimit swapon swapoff
   # root 권한이 필요한 테스트 (sudo 로 실행). vmstat 은 가짜 /proc 을 bind mount 하는 테스트용
   # 비특권 사용자 네임스페이스가 제한돼도 unshare -i 로 IPC 테스트를 격리한다.
-  ROOT_TESTS: swapon swapoff vmstat ipcs ipcrm
+  ROOT_TESTS: swapon swapoff vmstat ipcs ipcrm sysctl
 
 jobs:
   build-test:
