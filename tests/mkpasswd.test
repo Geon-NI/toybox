@@ -21,3 +21,11 @@ testcmd 'sha512-8' '-P0 -msha-512 -S abcdefgh' \
 testcmd 'sha512-16' '-P0 -msha-512 -S ./Aa0Bb1Cc2Dd3Ee' \
   '$6$./Aa0Bb1Cc2Dd3Ee$PvmedaPf329sM25Jn2jv3MsfK9DaDh6tyVtJucp35A/Lmrtp9g1Ab35Mr59pkuMU3QJlbXYoWJFaxyD4OwIZ60\n' \
   '' 'password'
+
+# Trailing punctuation in -m used to compare past the end of the name.
+testcmd 'md5 trailing punctuation' '-P0 -mmd5^ -S abcdefgh' \
+  '$1$abcdefgh$G//4keteveJp0qb8z2DxG/\n' '' 'password'
+testcmd 'too long -m' '-P0 -mmd5x -S abcdefgh 2>&1 </dev/null; echo $?' \
+  'mkpasswd: bad -m\n1\n' '' ''
+testcmd 'punctuation around des' "-P0 -m'%de^S_' -S ab | wc -c" '14\n' '' \
+  'password'
