@@ -14,6 +14,7 @@
 | 테스트 | 약 330개 추가, 모든 변경은 [팀 CI](https://github.com/Geon-NI/toybox/blob/dev/.github/workflows/team-ci.yml) 통과 후 merge |
 
 ```sh
+make defconfig                     # 새로 받은 소스에서 처음 한 번 실행
 make fdstat && ./fdstat --help      # fdstat 하나만 빌드
 make test_fdstat                    # 테스트
 ```

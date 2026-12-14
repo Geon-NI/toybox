@@ -11,15 +11,18 @@
 
 ## 결과 요약
 
+아래 규모와 6.2의 기여량은 팀 과제 병합 시점(`master` 6a0c0ef5 → `dev` 7208556f) 기준입니다.
+PR #21의 후속 작업인 모니터링 개선은 1장의 사용법과 7.2의 A1에 별도로 표시합니다.
+
 | 항목 | 내용 |
 |---|---|
-| 상태 | 계획한 작업 14개(A1~A7, B1~B7) **모두 완료**, 열린 이슈·PR 없음 |
+| 상태 | 계획한 작업 14개(A1~A7, B1~B7) **모두 완료**, PR 27건 병합 |
 | 새 명령 | `fdstat`, `column`, `envsubst` |
 | 기능 추가 | `swapon -a`, `sysctl --system`, `/proc` 공용 라이브러리 `lib/proc.c` |
 | 버그 수정 | vmstat, netstat, lsof, pwdx, free, swapoff, sysctl, ipcs, ulimit, getopt, patch, mkpasswd, find, sed, fdstat 등 약 20건 |
 | upstream 이슈 | 버그 6건(`#525 #571 #572 #573 #578 #579`), 기능 요청 4건(`#507 #575 #591 #594`) 해결. `#574` 는 upstream 이 먼저 수정 |
 | 테스트 | 테스트 약 330개 추가 (새 테스트 파일 16개), 모든 PR 은 팀 CI 통과 후 merge |
-| 규모 | 원본 대비 47개 파일, +3,328 / −681줄 |
+| 규모 | 원본 대비 48개 파일, +3,367 / −681줄 (문서 포함) |
 
 ---
 
@@ -37,11 +40,19 @@ usage: fdstat [-tlLU] [-u USER] [-c NAME] [-w PERCENT] [-d SECONDS] [-n COUNT] [
 | `fdstat -n 10` | FD 를 가장 많이 연 프로세스 상위 10개 |
 | `fdstat -w 80` | 한도의 80% 를 넘으면 경고 |
 | `fdstat -d 2 -L 1234` | 2초마다 갱신하며 FD 가 계속 늘어나는(누수 의심) 프로세스 표시 |
+| `fdstat -d 1 -L -n 5` | 상위 5개 프로세스의 PID별 변화량과 연속 증가 확인 (후속 작업) |
 | `fdstat -l 1234` | 프로세스의 FD 를 하나씩 (번호 / 종류 / 대상) 출력 |
 | `fdstat -U` | 사용자별 FD 합계 |
 | `fdstat -n 5 -u www-data` | `www-data` 소유 프로세스 중 상위 5개 (`-c NAME` 은 명령 이름으로 필터) |
 
 데이터 출처: `/proc/sys/fs/file-nr`, `/proc/sys/fs/nr_open`, `/proc/PID/fd`, `/proc/PID/limits`, `/proc/net/*`
+
+후속 작업에서 `-d`는 PID 조회와 `-n`에서 PID별로, `-U`에서 UID별로 직전 출력과 비교한
+`CHANGE` 열을 추가합니다. 첫 관측이거나 직전 목록에 없던 대상은 `-`로 표시합니다.
+예를 들어 FD 수가 6, 9, 13이면 변화량은 `-`, `+3`, `+4`입니다.
+`-L`은 `-d`와 함께 PID 또는 `-n`을 지정해야 합니다. 두 번 이상 연속 증가하면
+누수 가능성을 알리며, 감소·유지되거나 목록에서 빠지면 연속 기록이 초기화됩니다.
+정상적인 부하 증가도 같은 경고를 낼 수 있습니다.
 
 ## 2. 파일 위치
 
@@ -59,7 +70,11 @@ toybox 전체 구조는 [`www/code.html`](www/code.html), 코드 정리 기준�
 
 ## 3. 빌드와 테스트
 
+처음 복제했거나 ZIP을 푼 직후에는 `make defconfig`로 개별 명령의 빌드 대상을 먼저 생성합니다.
+이미 설정한 작업 폴더에서는 기존 설정을 유지하고 다음 줄부터 실행합니다.
+
 ```sh
+make defconfig           # 최초 설정
 make fdstat              # fdstat 하나만 단독 빌드 (./fdstat 생성, 커밋하지 말 것)
 ./fdstat --help
 make test_fdstat         # tests/fdstat.test 실행
@@ -112,10 +127,10 @@ PR 설명에 `Closes #이슈번호` 를 적으면 merge 될 때 이슈가 자동
 
 | 담당 | 작업 | 커밋 | 줄 수 (추가 / 삭제, 그중 테스트) |
 |---|---|---|---|
-| 김건우 | fdstat 영역 B + 확장, `/proc` 공용 lib, lsof 정리, `column`, vmstat·`/proc` 명령 테스트, `swapon -a`, 팀 CI. 마무리 단계에서 A4 와 버그 2건 (7.3) | 42 | +2,223 / −540 (테스트 844) |
+| 김건우 | fdstat 영역 B + 확장, `/proc` 공용 lib, lsof 정리, `column`, vmstat·`/proc` 명령 테스트, `swapon -a`, 팀 CI. 마무리 단계에서 A4 와 버그 2건 (7.3) | 46 | +2,307 / −619 (테스트 845) |
 | 나주한 | fdstat 영역 A, `sysctl --system`, `envsubst`, `ipcs`/`ipcrm` 정리, `ulimit` 테스트, `w` 테스트 | 6 | +1,075 / −344 (테스트 449) |
 
-줄 수는 `git log upstream/master..dev --no-merges --author=<이름> --numstat` 에서 `FDSTAT.md` 를 뺀 값입니다.
+커밋 수는 병합 커밋을 제외했습니다. 줄 수는 `git log 6a0c0ef5..7208556f --no-merges --author=<이름> --numstat` 에서 `FDSTAT.md` 를 뺀 값이며, 괄호는 `tests/` 추가 줄 수입니다.
 
 ---
 
@@ -187,6 +202,7 @@ PR 설명에 `Closes #이슈번호` 를 적으면 merge 될 때 이슈가 자동
 | ✅ | `fd_limit`, `check_warn` (`-w`) | `/proc/PID/limits` 의 `Max open files` 파싱(unlimited 처리), 사용률 경고 |
 | ✅ | `-d` | `fdstat_main` 분기를 반복문으로 감싸고 직전 값 대비 변화량 출력 |
 | ✅ | `check_leak` (`-L`) | PID 별 이력 저장(사라진 PID 정리), 연속 증가 판정 |
+| 후속 | `-d`와 `-L` 연동 | PID·상위 N개·사용자별 변화량, 상위 N개 누수 의심 경고, 테스트 6개 추가 |
 
 #### A2. `sysctl --system` ([#575](https://github.com/landley/toybox/issues/575)) · 이슈 [#3](https://github.com/Geon-NI/toybox/issues/3)
 | 상태 | 작업 | 내용 |
