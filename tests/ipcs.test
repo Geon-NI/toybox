@@ -1,0 +1,47 @@
+#!/bin/bash
+
+[ -f testing.sh ] && . testing.sh
+
+testcmd "help" "--help | grep -c '^usage: ipcs '" "1\n" "" ""
+headers() { "$C" "$@" >out && sed -n 's/^------ \(.*\) --------$/\1/p' out; }
+all="Shared Memory Segments\nSemaphore Arrays\nMessage Queues\n"
+testing "default" "headers" "$all" "" ""
+testing "all" "headers -am" "$all" "" ""
+testing "shared memory" "headers -m" "Shared Memory Segments\n" "" ""
+testing "queues" "headers -q" "Message Queues\n" "" ""
+testing "semaphores" "headers -s" "Semaphore Arrays\n" "" ""
+testing "combine" "headers -mq" "Shared Memory Segments\nMessage Queues\n" "" ""
+testing "limits" "headers -l" \
+  "Shared Memory Limits\nSemaphore Limits\nMessages: Limits\n" "" ""
+testing "summary" "headers -u" \
+  "Shared Memory Status\nSemaphore Status\nMessages: Status\n" "" ""
+testing "last format" "headers -mul" "Shared Memory Limits\n" "" ""
+testing "reverse formats" "headers -mlu" "Shared Memory Status\n" "" ""
+testcmd "semaphore time columns" "-st | grep -c '^semid .*last-op'" "1\n" "" ""
+
+for args in "-z" "extra" "-i 1" "-msi 1" "-ami 1" "-mli 1"; do
+  testcmd "reject $args" "$args >/dev/null 2>&1; echo \$?" "1\n" "" ""
+done
+
+for id in "" -1 -0 garbage 2147483648 1k; do
+  testcmd "invalid ID '$id'" '-mi "$id" 2>err; echo $?; grep -c "invalid id:" err' \
+    "1\n1\n" "" ""
+done
+
+. "$FILES/ipc.sh"
+for pair in "m shm shmid" "s sem semid" "q msg msqid"; do
+  set -- $pair
+  ipc_test "$2 details" "$1" "$2" "" '
+    "$0" -"$opt" >out
+    grep -Eq "^0x00000000 +$id +[^ ]+ +600 " out
+    "$0" -"$opt"c >out
+    grep -Eq "^$id +600 +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+" out
+    "$0" -"$opt" -i "$id" >out
+    grep -q " $arg=$id$" out
+    grep -q "^uid=.*gid=.*cuid=.*cgid=" out
+    /usr/bin/ipcrm -"$opt" "$id"
+    rc=0
+    "$0" -"$opt" -i "$id" >/dev/null 2>err || rc=$?
+    [ "$rc" = 1 ]
+    [ -s err ]' "$3"
+done
