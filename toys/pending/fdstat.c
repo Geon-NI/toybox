@@ -52,70 +52,9 @@ GLOBALS(
  *   -L 누수 감지
  * ------------------------------------------------------------------ */
 
-// 시스템 전체 FD 통계 출력: /proc/sys/fs/file-nr, file-max, nr_open
-static void check_warn(char *name, long count, long limit);
-
-static void show_system(void)
-{
-  static unsigned long long previous_used;
-  static int have_previous;
-  char buf[128];
-  unsigned long long allocated, unused, max, file_max, nr_open;
-  unsigned long long used;
-
-  if (!readfile("/proc/sys/fs/file-nr", buf, sizeof(buf)))
-    perror_exit("file-nr");
-  if (sscanf(buf, "%llu %llu %llu", &allocated, &unused, &max) != 3)
-    error_exit("invalid file-nr");
-
-  if (!readfile("/proc/sys/fs/file-max", buf, sizeof(buf)))
-    perror_exit("file-max");
-  if (sscanf(buf, "%llu", &file_max) != 1)
-    error_exit("invalid file-max");
-
-  if (!readfile("/proc/sys/fs/nr_open", buf, sizeof(buf)))
-    perror_exit("nr_open");
-  if (sscanf(buf, "%llu", &nr_open) != 1)
-    error_exit("invalid nr_open");
-
-  used = allocated >= unused ? allocated - unused : 0;
-
-
-  printf("Allocated: %llu\n", allocated);
-  printf("Unused:    %llu\n", unused);
-  printf("In use:    %llu\n", used);
-  printf("Max:       %llu\n", max);
-  printf("file-max:  %llu\n", file_max);
-  printf("nr_open:   %llu\n", nr_open);
-
-
-  if (FLAG(d)) {
-    if (have_previous) {
-      if (used >= previous_used)
-        printf("Change:    +%llu\n", used - previous_used);
-      else
-        printf("Change:    -%llu\n", previous_used - used);
-    } else {
-      puts("Change:    first sample");
-    }
-
-    previous_used = used;
-    have_previous = 1;
-  }
-
-
-  if (FLAG(w) && allocated >= unused &&
-      allocated - unused <= LONG_MAX && file_max <= LONG_MAX)
-    check_warn("system", (long)(allocated - unused),
-      (long)file_max);
-}
-
-
 // /proc/PID/limits 의 "Max open files" soft 한도를 반환.
 // 실패 시 -1, "unlimited" 면 LONG_MAX. 0 은 실제 한도 0 이다.
 // (print_row 는 -1 → "?", LONG_MAX → "-", 0 → "0" 과 사용률 "-" 로 출력)
-// 영역 B 의 show_pid/show_top 에서도 사용률 계산에 쓴다.
-
 static long fd_limit(char *pid)
 {
   FILE *fp;
@@ -147,7 +86,6 @@ static long fd_limit(char *pid)
   return limit;
 }
 
-
 // count 가 limit 의 TT.w% 를 넘으면 경고 출력 (-w)
 static void check_warn(char *name, long count, long limit)
 {
@@ -163,9 +101,59 @@ static void check_warn(char *name, long count, long limit)
       name, usage, TT.w, count, limit);
 }
 
+// 시스템 전체 FD 통계 출력: /proc/sys/fs/file-nr, file-max, nr_open
+// -d 반복 중이면 직전 회차 대비 사용 중인 FD 의 변화량도 출력한다.
+static void show_system(void)
+{
+  static unsigned long long previous_used;
+  static int have_previous;
+  char buf[128];
+  unsigned long long allocated, unused, max, file_max, nr_open;
+  unsigned long long used;
+
+  if (!readfile("/proc/sys/fs/file-nr", buf, sizeof(buf)))
+    perror_exit("file-nr");
+  if (sscanf(buf, "%llu %llu %llu", &allocated, &unused, &max) != 3)
+    error_exit("invalid file-nr");
+
+  if (!readfile("/proc/sys/fs/file-max", buf, sizeof(buf)))
+    perror_exit("file-max");
+  if (sscanf(buf, "%llu", &file_max) != 1)
+    error_exit("invalid file-max");
+
+  if (!readfile("/proc/sys/fs/nr_open", buf, sizeof(buf)))
+    perror_exit("nr_open");
+  if (sscanf(buf, "%llu", &nr_open) != 1)
+    error_exit("invalid nr_open");
+
+  used = allocated >= unused ? allocated - unused : 0;
+
+  printf("Allocated: %llu\n", allocated);
+  printf("Unused:    %llu\n", unused);
+  printf("In use:    %llu\n", used);
+  printf("Max:       %llu\n", max);
+  printf("file-max:  %llu\n", file_max);
+  printf("nr_open:   %llu\n", nr_open);
+
+  if (FLAG(d)) {
+    if (have_previous) {
+      if (used >= previous_used)
+        printf("Change:    +%llu\n", used - previous_used);
+      else
+        printf("Change:    -%llu\n", previous_used - used);
+    } else puts("Change:    first sample");
+
+    previous_used = used;
+    have_previous = 1;
+  }
+
+  if (FLAG(w) && allocated >= unused &&
+      allocated - unused <= LONG_MAX && file_max <= LONG_MAX)
+    check_warn("system", (long)(allocated - unused), (long)file_max);
+}
+
 // -L: 직전 값들과 비교해 FD 수가 연속 증가 중인 PID 를 표시
 // -d 반복 사이에 PID 별 이전 개수와 증가 횟수를 기억해야 한다.
-
 struct leak_record {
   long pid;
   long previous;
@@ -227,7 +215,8 @@ static void clean_leak_records(void)
 
 /* ------------------------------------------------------------------ *
  * 영역 B (김건우): 프로세스별 FD 통계
- *   show_pid, -t 타입 분류(소켓/anon_inode 세분화), -n Top-N 정렬
+ *   show_pid, -t 종류 분류(소켓/anon_inode 세분화), -n 상위 N개,
+ *   -l FD 목록, -u/-c 필터, -U 사용자별 합계
  * ------------------------------------------------------------------ */
 
 // FD 종류. -t 출력 순서와 같게 유지한다.
@@ -510,12 +499,11 @@ static void show_users(void)
  * 공통 (김건우): 옵션 검증과 모드 분기
  * ------------------------------------------------------------------ */
 
-
 void fdstat_main(void)
 {
   char **arg;
 
-  // 기존 옵션 검증
+  // 옵션 조합 검증
   if ((FLAG(n) || FLAG(U)) && toys.optc)
     error_exit("-n/-U take no PID");
   if (FLAG(L) && !FLAG(d))
@@ -538,10 +526,7 @@ void fdstat_main(void)
 
     if (FLAG(n)) show_top();
     else if (FLAG(U)) show_users();
-    else if (toys.optc) {
-      for (arg = toys.optargs; *arg; arg++)
-        show_pid(*arg);
-    }
+    else if (toys.optc) for (arg = toys.optargs; *arg; arg++) show_pid(*arg);
     else show_system();
 
     if (FLAG(L)) clean_leak_records();
