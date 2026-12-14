@@ -66,3 +66,20 @@ testcmd "soft above hard" '-P "$pid" -Sn "$((hard+1))" 2>/dev/null; echo $?' \
   "1\n" "" ""
 testing "failed change leaves limits intact" 'limits "$pid"' "$new $hard\n" "" ""
 testing "parent limits unchanged" 'limits "$self"' "$soft $hard\n" "" ""
+
+# LIMIT "unlimited" may be abbreviated, but other words starting with u fail.
+testcmd "reject ufoo" '-P "$pid" -Sf ufoo 2>/dev/null; echo $?' "1\n" "" ""
+testcmd "reject unlimitedx" '-P "$pid" -Sf unlimitedx 2>/dev/null; echo $?' \
+  "1\n" "" ""
+testcmd "set -f finite" '-P "$pid" -Sf 1000 && "$C" -P "$pid" -Sf' "1000\n" \
+  "" ""
+testcmd "rejected word leaves -f intact" \
+  '-P "$pid" -Sf ufoo 2>/dev/null; "$C" -P "$pid" -Sf' "1000\n" "" ""
+[ "$("$C" -P "$pid" -Hf)" = unlimited ] || SKIP=3
+testcmd "set -f unlimited" '-P "$pid" -Sf unlimited && "$C" -P "$pid" -Sf' \
+  "unlimited\n" "" ""
+testcmd "set -f u" '-P "$pid" -Sf 1000 && "$C" -P "$pid" -Sf u &&
+  "$C" -P "$pid" -Sf' "unlimited\n" "" ""
+testcmd "set -f UNL" '-P "$pid" -Sf 1000 && "$C" -P "$pid" -Sf UNL &&
+  "$C" -P "$pid" -Sf' "unlimited\n" "" ""
+SKIP=0
