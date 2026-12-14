@@ -20,11 +20,12 @@ config FDSTAT
     usage of the per-process limit (RLIMIT_NOFILE).
 
     -t	Break down FDs by type (file/pipe/device/socket/anon_inode).
-    	Sockets are split into tcp/udp/unix/netlink, anon_inodes into
-    	eventfd/epoll/inotify/timerfd/signalfd.
+        Sockets are split into tcp/udp/unix/netlink, anon_inodes into
+        eventfd/epoll/inotify/timerfd/signalfd.
     -w	Warn if usage exceeds PERCENT of the limit (system or per-process)
-    -d	Repeat every SECONDS and show the change since last time
-    -L	With -d, flag processes whose FD count keeps growing (likely leak)
+    -d	Repeat every SECONDS. CHANGE compares the same PID or user
+        with the preceding sample (- if absent).
+    -L	With -d and PID or -n, flag two or more consecutive increases
     -n	Show the COUNT processes with the most open FDs
     -U	Show FD totals per user instead of per process
     -l	List each FD of PID (number, type, target)
@@ -152,65 +153,60 @@ static void show_system(void)
     check_warn("system", (long)(allocated - unused), (long)file_max);
 }
 
-// -L: 직전 값들과 비교해 FD 수가 연속 증가 중인 PID 를 표시
-// -d 반복 사이에 PID 별 이전 개수와 증가 횟수를 기억해야 한다.
-struct leak_record {
-  long pid;
-  long previous;
-  int increases, seen;
-  struct leak_record *next;
+// Keep only adjacent snapshots. The key is a PID, or a UID in -U mode.
+struct sample {
+  long id, count, change;
+  int increases, reported;
 };
 
-static struct leak_record *leak_records;
+static struct sample *prev, *curr;
+static size_t nprev, ncurr;
 
-// PID별 FD 증가 이력 확인
-static void check_leak(long pid, long count)
+static int cmp_sample(const void *a, const void *b)
 {
-  struct leak_record *p;
+  long x = ((struct sample *)a)->id, y = ((struct sample *)b)->id;
 
-  // 기존 PID 기록 검색
-  for (p = leak_records; p; p = p->next)
-    if (p->pid == pid) break;
-
-  // 처음 관찰한 PID는 기록 생성
-  if (!p) {
-    p = xzalloc(sizeof(*p));
-    p->pid = pid;
-    p->previous = count;
-    p->seen = 1;
-    p->next = leak_records;
-    leak_records = p;
-    return;
-  }
-
-  p->seen = 1;
-
-  // FD 개수가 증가하면 연속 증가 횟수 누적
-  if (count > p->previous) p->increases++;
-  else p->increases = 0;
-
-  if (p->increases >= 2)
-    printf("POSSIBLE FD LEAK: PID %ld, "
-      "%d consecutive increases (%ld -> %ld)\n",
-      pid, p->increases, p->previous, count);
-
-  p->previous = count;
+  return (x>y)-(x<y);
 }
 
-// 이번 측정에서 사라진 PID 기록 제거
-static void clean_leak_records(void)
+// Look up by ID, not rank. Repeating a PID on the command line must not
+// advance its streak twice or emit a second alert for the same sample.
+static struct sample *print_change(long id, long count)
 {
-  struct leak_record **pp = &leak_records, *p;
+  struct sample key = {.id = id}, *old = 0, *s;
 
-  while ((p = *pp)) {
-    if (p->seen) {
-      p->seen = 0;
-      pp = &p->next;
-    } else {
-      *pp = p->next;
-      free(p);
-    }
+  if (nprev) old = bsearch(&key, prev, nprev, sizeof(*prev), cmp_sample);
+  if (!(ncurr&63)) curr = xrealloc(curr, (ncurr+64)*sizeof(*curr));
+  s = curr+ncurr++;
+  *s = (struct sample){.id = id, .count = count};
+  if (!old) printf(" %7s", "-");
+  else {
+    s->change = count-old->count;
+    printf(" %+7ld", s->change);
+    if (s->change>0) s->increases = old->increases+1;
+    if (old->reported) return 0;
+    old->reported = 1;
   }
+
+  return s;
+}
+
+static void check_leak(struct sample *s)
+{
+  if (s && s->increases>=2)
+    printf("POSSIBLE FD LEAK: PID %ld, "
+      "%d consecutive increases (%ld -> %ld)\n",
+      s->id, s->increases, s->count-s->change, s->count);
+}
+
+static void next_sample(void)
+{
+  free(prev);
+  prev = curr;
+  nprev = ncurr;
+  if (nprev) qsort(prev, nprev, sizeof(*prev), cmp_sample);
+  curr = 0;
+  ncurr = 0;
 }
 
 /* ------------------------------------------------------------------ *
@@ -331,6 +327,7 @@ static void print_row(char *pid, long count, long *types)
 {
   char buf[64], *s;
   long limit;
+  struct sample *sample = 0;
 
   // 프로세스 이름. 읽는 사이 프로세스가 끝났으면 "?"
   sprintf(buf, "/proc/%s/comm", pid);
@@ -338,16 +335,20 @@ static void print_row(char *pid, long count, long *types)
   chomp(s);
 
   if (!TT.hdr++)
-    printf("%-7s %-15s %6s %8s %5s\n", "PID", "COMMAND", "FDS", "LIMIT", "USE%");
+    printf("%-7s %-15s %6s %8s %5s%s\n", "PID", "COMMAND", "FDS", "LIMIT",
+      "USE%", FLAG(d) ? "  CHANGE" : "");
   printf("%-7s %-15s %6ld ", pid, s, count);
   // 한도 0 이면 사용률을 계산할 수 없다 (0 으로 나누기).
   if ((limit = fd_limit(pid)) > 0 && limit != LONG_MAX) {
-    printf("%8ld %4ld%%\n", limit, count*100/limit);
-    if (FLAG(w)) check_warn(pid, count, limit);
-  } else if (!limit) printf("%8d %5s\n", 0, "-");
-  else printf("%8s %5s\n", limit<0 ? "?" : "-", limit<0 ? "?" : "-");
+    printf("%8ld %4ld%%", limit, count*100/limit);
+  } else if (!limit) printf("%8d %5s", 0, "-");
+  else printf("%8s %5s", limit<0 ? "?" : "-", limit<0 ? "?" : "-");
+  if (FLAG(d)) sample = print_change(atol(pid), count);
+  xputc('\n');
+  if (limit != LONG_MAX) check_warn(pid, count, limit);
 
   if (FLAG(t)) print_types(types);
+  if (FLAG(L)) check_leak(sample);
 }
 
 // 지정한 PID 하나의 FD 정보를 출력 (개수, 한도 대비 사용률, -t 분류, -l 목록)
@@ -368,7 +369,6 @@ static void show_pid(char *pid)
     TT.hdr = 0;
   }
   print_row(pid, count, types);
-  if (FLAG(L)) check_leak(atol(pid), count);
   if (FLAG(l)) list_fds(pid);
 }
 
@@ -486,9 +486,12 @@ static void show_users(void)
 
   qsort(users, n, sizeof(*users), cmp_user);
   for (i = 0; i < n; i++) {
-    if (!TT.hdr++) printf("%-15s %6s %8s\n", "USER", "PROCS", "FDS");
-    printf("%-15s %6ld %8ld\n", getusername(users[i].uid), users[i].procs,
+    if (!TT.hdr++) printf("%-15s %6s %8s%s\n", "USER", "PROCS", "FDS",
+      FLAG(d) ? "  CHANGE" : "");
+    printf("%-15s %6ld %8ld", getusername(users[i].uid), users[i].procs,
       users[i].fds);
+    if (FLAG(d)) print_change(users[i].uid, users[i].fds);
+    xputc('\n');
     if (FLAG(t)) print_types(users[i].types);
   }
   if (skip) fprintf(stderr, "(%d processes not readable)\n", skip);
@@ -508,6 +511,8 @@ void fdstat_main(void)
     error_exit("-n/-U take no PID");
   if (FLAG(L) && !FLAG(d))
     error_exit("-L needs -d");
+  if (FLAG(L) && !toys.optc && !FLAG(n))
+    error_exit("-L needs PID or -n");
   if (FLAG(l) && !toys.optc)
     error_exit("-l needs PID");
   if ((FLAG(u) || FLAG(c)) && !FLAG(n) && !FLAG(U))
@@ -529,10 +534,9 @@ void fdstat_main(void)
     else if (toys.optc) for (arg = toys.optargs; *arg; arg++) show_pid(*arg);
     else show_system();
 
-    if (FLAG(L)) clean_leak_records();
-
     // -d 옵션이 없으면 한 번 실행 후 종료
     if (!FLAG(d)) break;
+    next_sample();
 
     // 지정한 시간만큼 기다린 뒤 다시 실행
     fflush(stdout);
