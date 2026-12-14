@@ -183,14 +183,14 @@ PR 설명에 `Closes #이슈번호` 를 적으면 merge 될 때 이슈가 자동
 #### A4. fuzzing 으로 발견된 메모리 오류 수정 — 건당 10~30 · 이슈 [#5](https://github.com/Geon-NI/toybox/issues/5)
 | 상태 | 이슈 | 대상 |
 |---|---|---|
-| ⬜ | [#571](https://github.com/landley/toybox/issues/571) | getopt heap-buffer-overflow |
-| ⬜ | [#572](https://github.com/landley/toybox/issues/572) | patch heap-buffer-overflow |
-| ⬜ | [#573](https://github.com/landley/toybox/issues/573) | mkpasswd global-buffer-overflow |
-| ⬜ | [#574](https://github.com/landley/toybox/issues/574) | printf out-of-bounds read |
-| ⬜ | [#578](https://github.com/landley/toybox/issues/578) | find stack-buffer-overflow |
-| ⬜ | [#579](https://github.com/landley/toybox/issues/579) | sed heap-buffer-overflow |
+| ✅ | [#571](https://github.com/landley/toybox/issues/571) | getopt heap-buffer-overflow |
+| ✅ | [#572](https://github.com/landley/toybox/issues/572) | patch heap-buffer-overflow |
+| ✅ | [#573](https://github.com/landley/toybox/issues/573) | mkpasswd global-buffer-overflow |
+| ✅ | [#574](https://github.com/landley/toybox/issues/574) | printf out-of-bounds read (upstream `70f64e5a` 에서 이미 수정됨) |
+| ✅ | [#578](https://github.com/landley/toybox/issues/578) | find stack-buffer-overflow |
+| ✅ | [#579](https://github.com/landley/toybox/issues/579) | sed heap-buffer-overflow |
 
-ASAN 으로 재현 → 수정 → 같은 입력으로 회귀 테스트 추가.
+ASAN 으로 재현 → 수정 → 같은 입력으로 회귀 테스트 추가 (PR #38). find·sed 는 `strchr()` 이 NUL 도 "찾음" 으로 돌려주는 같은 원인이었다.
 
 #### A5. `w` 테스트 신규 — 테스트 20~40 · 이슈 [#6](https://github.com/Geon-NI/toybox/issues/6)
 | 상태 | 작업 | 내용 |
