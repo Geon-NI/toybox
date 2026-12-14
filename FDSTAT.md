@@ -210,7 +210,7 @@ fdstat 의 `fd_limit()` 이 읽는 RLIMIT_NOFILE 을 설정하는 명령이라 �
 | 상태 | 작업 | 내용 |
 |---|---|---|
 | ✅ | 테스트 신규 | `tests/ulimit.test` 27개. `ulimit`·`prlimit`·`/proc/PID/limits`·`fdstat` 의 한도 값 일치 확인 |
-| ✅ | 발견 시 수정 | `ulimit` 이 `u` 로 시작하는 아무 값이나 unlimited 로 받던 버그 (#35). fdstat 의 soft limit 0 표시는 [#36](https://github.com/Geon-NI/toybox/issues/36) |
+| ✅ | 발견 시 수정 | `ulimit` 이 `u` 로 시작하는 아무 값이나 unlimited 로 받던 버그 (#35). fdstat 이 soft limit 0 을 무제한(`-`)으로 보여주던 버그 (#40) |
 
 ---
 
