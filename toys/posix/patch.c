@@ -281,7 +281,8 @@ static char *unquote_file(char *filename)
 
   // quoted and escaped filenames are larger than the original
   for (t = newfile = xmalloc(strlen(s) + 1); *s != '"'; s++) {
-    if (!s[1]) error_exit("bad %s", filename);
+    // An escape can consume the last byte, so check *s too (no close quote).
+    if (!*s || !s[1]) error_exit("bad %s", filename);
 
     // don't accept escape sequences unless the filename is quoted
     if (*s != '\\') *t++ = *s;
