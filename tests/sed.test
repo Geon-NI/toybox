@@ -214,6 +214,11 @@ testcmd 'count match' '"s/./&X/4"' '0123X45\n' '' '012345\n'
 # -i with $ last line test
 
 #echo meep | sed/sed -e '1a\' -e 'huh'
+# "[[" at the end of a pattern copied the NUL and read past the string.
+testcmd 'unterminated [[' "'/[[' 2>&1 | grep -o 'bad pattern'" 'bad pattern\n' \
+  '' 'x\n'
+testcmd '[[] still a range' "-n '/a[[]/p'" 'a[b\n' '' 'a[b\nab\n'
+
 #echo blah | sed/sed -f <(echo -e "1a\\\\\nboom")
 #echo merp | sed/sed "1a\\
 #hello"
