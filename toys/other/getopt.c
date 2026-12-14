@@ -68,9 +68,15 @@ static char *parse_long_opt(void *data, char *str, int len)
 
 void getopt_main(void)
 {
-  int argc = toys.optc+1, i = 0, j = 0, ch;
-  char **argv = xzalloc(sizeof(char *)*(argc+1));
-  struct option *lopts = xzalloc(sizeof(struct option)*argc), *lopt = lopts;
+  int argc = toys.optc+1, i = 0, j = 0, ch, nlopt = 1;
+  char **argv = xzalloc(sizeof(char *)*(argc+1)), *s;
+  struct option *lopts, *lopt;
+  struct arg_list *al;
+
+  // Room for every comma separated -l entry, plus the null terminator.
+  for (al = TT.l; al; al = al->next)
+    for (nlopt++, s = al->arg; *s; s++) nlopt += *s == ',';
+  lopt = lopts = xzalloc(sizeof(struct option)*nlopt);
 
   if (FLAG(T)) {
     toys.exitval = 4;

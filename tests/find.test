@@ -57,6 +57,11 @@ testing "-print -o -print" \
 testing " " "cd perm; find" ".\n./all-read-only\n" "" ""
 testing "-type f -user -exec" \
   "find dir -type f -user $USER -exec ls {} \\;" "dir/file\n" "" ""
+# A bare "-" matched strchr("acm", 0) and indexed past a 3 entry array.
+testing "bare dash" "find dir - time 2>&1 | grep -o 'bad arg'" "bad arg\n" "" ""
+# -newerXY with only X read past the end of the option.
+testing "-newerX needs Y" "find dir -newerm dir/file 2>&1 | grep -o 'bad arg'" \
+  "bad arg\n" "" ""
 testing "-type l -newer -exec" \
   "find dir -type l -newer dir/file -exec ls {} \\;" "dir/link\n" "" ""
 testing "-exec true \\; -print" \

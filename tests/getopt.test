@@ -42,3 +42,7 @@ test_getopt "-o a -u -- \"it\'s\"" " -- it\'s"
 # Odds and ends.
 testcmd "-T" "-T ; echo \$?" "4\n" "" ""
 testcmd "-n" "-n unlikely a -x 2>&1 | grep -o unlikely:" "unlikely:\n" "" ""
+
+# More -l entries than arguments overflowed the long option array.
+test_getopt "-o a -l one,two,three,four -- --four" " --four --"
+testcmd "-l empty entry" "-l '\\\\,,' -o a 2>/dev/null; echo \$?" "1\n" "" ""

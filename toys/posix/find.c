@@ -421,7 +421,7 @@ static int do_find(struct dirtree *new)
           test = *arg;
         }
 
-      } else if (strchr("acm", *s)
+      } else if (*s && strchr("acm", *s)
         && (!strcmp(s+1, "time") || !strcmp(s+1, "min")))
       {
         if (check) {
@@ -480,7 +480,8 @@ static int do_find(struct dirtree *new)
             dlist_add_nomalloc(&TT.argdata, (void *)udl);
 
             if (strchr("sn", *s)) {
-              if (*s=='n' && s[5] && (s[7] || !strchr("Bmac", s[5]) || !strchr("tBmac", s[6])))
+              if (*s=='n' && s[5] && (!s[6] || s[7] || !strchr("Bmac", s[5])
+                  || !strchr("tBmac", s[6])))
                 goto error;
               if (*s=='s' || !s[5] || s[6]!='t') {
                 xstat(arg, &st);

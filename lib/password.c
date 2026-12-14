@@ -19,7 +19,8 @@ int get_salt(char *salt, char *algo, int rand)
   for (i = 0; i < ARRAY_LEN(al); i++) {
     for (s = al[i].type, len = 0; algo[len]; len++) {
       while (ispunct(algo[len])) len++;
-      if (tolower(algo[len]) != tolower(*s++)) break;
+      // Trailing punctuation can reach the end, don't compare past it.
+      if (!algo[len] || tolower(algo[len]) != tolower(*s++)) break;
     }
     if (algo[len]) continue;
 
