@@ -112,7 +112,8 @@ static void show_system(void)
 
 
 // /proc/PID/limits 의 "Max open files" soft 한도를 반환.
-// 실패 시 -1, "unlimited" 면 0. (show_pid 는 -1 → "?", 0 → "-" 로 출력)
+// 실패 시 -1, "unlimited" 면 LONG_MAX. 0 은 실제 한도 0 이다.
+// (print_row 는 -1 → "?", LONG_MAX → "-", 0 → "0" 과 사용률 "-" 로 출력)
 // 영역 B 의 show_pid/show_top 에서도 사용률 계산에 쓴다.
 
 static long fd_limit(char *pid)
@@ -132,11 +133,11 @@ static long fd_limit(char *pid)
     if (sscanf(line, "Max open files %63s", soft) != 1)
       continue;
 
-    if (!strcmp(soft, "unlimited")) limit = 0;
+    if (!strcmp(soft, "unlimited")) limit = LONG_MAX;
     else {
       errno = 0;
       limit = strtol(soft, &end, 10);
-      if (errno || end == soft || *end || limit < 0)
+      if (errno || end == soft || *end || limit < 0 || limit == LONG_MAX)
         limit = -1;
     }
     break;
@@ -350,10 +351,12 @@ static void print_row(char *pid, long count, long *types)
   if (!TT.hdr++)
     printf("%-7s %-15s %6s %8s %5s\n", "PID", "COMMAND", "FDS", "LIMIT", "USE%");
   printf("%-7s %-15s %6ld ", pid, s, count);
-  if ((limit = fd_limit(pid)) > 0) {
+  // 한도 0 이면 사용률을 계산할 수 없다 (0 으로 나누기).
+  if ((limit = fd_limit(pid)) > 0 && limit != LONG_MAX) {
     printf("%8ld %4ld%%\n", limit, count*100/limit);
     if (FLAG(w)) check_warn(pid, count, limit);
-  } else printf("%8s %5s\n", limit ? "?" : "-", limit ? "?" : "-");
+  } else if (!limit) printf("%8d %5s\n", 0, "-");
+  else printf("%8s %5s\n", limit<0 ? "?" : "-", limit<0 ? "?" : "-");
 
   if (FLAG(t)) print_types(types);
 }

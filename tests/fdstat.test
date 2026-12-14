@@ -141,6 +141,13 @@ testing "A1 warning" \
   '(ulimit -n 32; P=$BASHPID; "$C" -w 1 "$P" 2>&1 | grep -q "WARNING:" && echo yes)' \
   "yes\n" "" ""
 
+# soft 한도가 실제로 0 인 프로세스: LIMIT 은 0, USE% 는 계산할 수 없으니 "-".
+# 한도 0 인 셸은 새 프로그램을 실행할 수 없어서, 스스로 멈춘 bash 를 밖에서 본다.
+testing "soft limit 0" \
+  'bash -c "ulimit -Sn 0 && kill -STOP \$\$" & P=$!
+   while [ -e /proc/$P ] && ! grep -q "^State:.T" /proc/$P/status; do :; done
+   "$C" $P | awk "NR==2{print \$4, \$5}"; kill -KILL $P' "0 -\n" "" ""
+
 # A1: 반복 모니터링 변화량 출력 확인
 testing "A1 monitoring" \
   'timeout 4s "$C" -d 1 | grep -c "^Change:" | awk '\''$1 >= 2 {print "yes"}'\''' \
