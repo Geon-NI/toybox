@@ -50,6 +50,8 @@ do
   # Enable stuff this command depends on
   DEPENDS="$({ echo $DEPENDS $GLOBDEP; $SED -n "/^config *$i"'$/,/^$/{s/^[ \t]*depends on //;T;s/[!][A-Z0-9_]*//g;s/ *&& */|/g;p}' $TOYFILE;}| xargs | tr ' ' '|')"
   NAME=$(echo $i | tr a-z- A-Z_)
+  # prlimit is an OLDTOY under CONFIG_ULIMIT, with no config of its own.
+  [ "$i" = prlimit ] && NAME=ULIMIT
   $SED -ri -e "$MPDEL" \
     -e "s/# (CONFIG_($NAME|${NAME}_.*${DEPENDS:+|$DEPENDS})) is not set/\1=y/" \
     "$KCONFIG_CONFIG" || exit 1

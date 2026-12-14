@@ -27,6 +27,7 @@ config ULIMIT
 
     Print or set resource limits for process number PID. If no LIMIT specified
     (or read-only -ap selected) display current value (sizes in bytes).
+    LIMIT "unlimited" (or any prefix, such as "u") removes the limit.
     Default is ulimit -P $PPID -Sf" (show soft filesize of your shell).
 
     -P  PID to affect (default $PPID)  -a  Show all limits
@@ -112,10 +113,12 @@ void ulimit_main(void)
   if (FLAG(a)||FLAG(p)) return;
 
   if (toys.optc) {
+    char *s = *toys.optargs;
     rlim_t val;
 
-    if (tolower(**toys.optargs) == 'u') val = RLIM_INFINITY;
-    else val = atolx_range(*toys.optargs, 0, LONG_MAX);
+    // Accept "unlimited" or a prefix of it, not any word starting with u.
+    if (*s && !strncasecmp(s, "unlimited", strlen(s))) val = RLIM_INFINITY;
+    else val = atolx_range(s, 0, LONG_MAX);
 
     if (FLAG(H)) rr.rlim_max = val;
     else rr.rlim_cur = val;

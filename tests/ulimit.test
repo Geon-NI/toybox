@@ -1,0 +1,85 @@
+#!/bin/bash
+
+[ -f testing.sh ] && . testing.sh
+
+# test_ulimit builds only ulimit, and defconfig doesn't include fdstat.
+# Build missing helpers in the test directory, never use the host's prlimit.
+for cmd in prlimit fdstat; do
+  [ -x "$TESTDIR/$cmd" ] && continue
+  (cd "$TOPDIR" && PATH=${PATH#*:} PREFIX="$TESTDIR" scripts/single.sh "$cmd") ||
+    exit 1
+done
+pr="$TESTDIR/prlimit"
+fd="$TESTDIR/fdstat"
+
+optional TOYBOX_HELP_DASHDASH
+testcmd "help" '--help | grep -c "^usage: ulimit .*\\[-P PID\\]"' "1\n" "" ""
+testing "prlimit help" '"$pr" --help | grep -c "^usage: ulimit "' "1\n" "" ""
+SKIP=0
+testcmd "unknown option" '-Z 2>/dev/null; echo $?' "1\n" "" ""
+testcmd "conflicting resources" '-nf 2>/dev/null; echo $?' "1\n" "" ""
+testing "prlimit missing PID" '"$pr" -P 999999999 -n 2>/dev/null; echo $?' \
+  "1\n" "" ""
+
+# Without -P Toybox reads its parent's limits. Use the inherited values.
+limits() { awk '/^Max open files / {print $4, $5}' "/proc/$1/limits"; }
+self=$BASHPID
+if [ ! -r "/proc/$self/limits" ]; then
+  echo "$SHOWSKIP: ulimit FD checks need /proc/PID/limits"
+  return
+fi
+read -r soft hard < <(limits "$self") || exit 1
+testcmd "-n defaults to soft" "-n" "$soft\n" "" ""
+testcmd "-Sn" "-Sn" "$soft\n" "" ""
+testcmd "-Hn" "-Hn" "$hard\n" "" ""
+testing "prlimit -n" '"$pr" -n' "$soft\n" "" ""
+
+# Reap the test child even on a test failure.
+sleep 300 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || :' EXIT
+testcmd "invalid limit" '-P "$pid" -n bogus 2>/dev/null; echo $?' "1\n" "" ""
+
+# Pick a finite soft limit distinct from both inherited limits.
+if [ "$hard" = unlimited ]; then
+  new=256
+else
+  new=$((hard/2))
+fi
+[ "$new" != "$soft" ] || new=$((new-1))
+
+# Without -P the setter affects its parent, so use a separate subshell.
+testing "set -n in subshell" '("$C" -n "$new" && limits "$BASHPID")' \
+  "$new $hard\n" "" ""
+testcmd "set child soft limit" '-P "$pid" -n "$new"; echo $?' "0\n" "" ""
+testcmd "child -Sn" '-P "$pid" -Sn' "$new\n" "" ""
+testing "prlimit -P PID -n" '"$pr" -P "$pid" -n' "$new\n" "" ""
+testing "prlimit hard unchanged" '"$pr" -P "$pid" -Hn' "$hard\n" "" ""
+testing "proc limits" 'limits "$pid"' "$new $hard\n" "" ""
+fdlimit() {
+  "$fd" "$pid" | awk -v p="$pid" 'NR==1 && $4=="LIMIT" {ok=1}
+    NR==2 && ok && $1==p {print $4}'
+}
+testing "fdstat LIMIT" "fdlimit" "$new\n" "" ""
+if [ "$hard" = unlimited ]; then SKIP=2; fi
+testcmd "soft above hard" '-P "$pid" -Sn "$((hard+1))" 2>/dev/null; echo $?' \
+  "1\n" "" ""
+testing "failed change leaves limits intact" 'limits "$pid"' "$new $hard\n" "" ""
+testing "parent limits unchanged" 'limits "$self"' "$soft $hard\n" "" ""
+
+# LIMIT "unlimited" may be abbreviated, but other words starting with u fail.
+testcmd "reject ufoo" '-P "$pid" -Sf ufoo 2>/dev/null; echo $?' "1\n" "" ""
+testcmd "reject unlimitedx" '-P "$pid" -Sf unlimitedx 2>/dev/null; echo $?' \
+  "1\n" "" ""
+testcmd "set -f finite" '-P "$pid" -Sf 1000 && "$C" -P "$pid" -Sf' "1000\n" \
+  "" ""
+testcmd "rejected word leaves -f intact" \
+  '-P "$pid" -Sf ufoo 2>/dev/null; "$C" -P "$pid" -Sf' "1000\n" "" ""
+[ "$("$C" -P "$pid" -Hf)" = unlimited ] || SKIP=3
+testcmd "set -f unlimited" '-P "$pid" -Sf unlimited && "$C" -P "$pid" -Sf' \
+  "unlimited\n" "" ""
+testcmd "set -f u" '-P "$pid" -Sf 1000 && "$C" -P "$pid" -Sf u &&
+  "$C" -P "$pid" -Sf' "unlimited\n" "" ""
+testcmd "set -f UNL" '-P "$pid" -Sf 1000 && "$C" -P "$pid" -Sf UNL &&
+  "$C" -P "$pid" -Sf' "unlimited\n" "" ""
+SKIP=0

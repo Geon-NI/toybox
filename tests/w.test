@@ -1,0 +1,51 @@
+#!/bin/bash
+
+[ -f testing.sh ] && . testing.sh
+
+header="USER     TTY             LOGIN@              FROM"
+testcmd "exit status" '>/dev/null; echo $?' "0\n" "" ""
+testcmd "header" "| sed -n '1p'" "$header\n" "" ""
+optional TOYBOX_HELP_DASHDASH
+testcmd "help" '--help | grep "^usage:"; echo ${PIPESTATUS[0]}' \
+  "usage: w\n0\n" "" ""
+SKIP=0
+# w has a NULL option string and currently ignores unknown options.
+testcmd "unknown option ignored" '-Z 2>&1 | sed -n 1p; echo ${PIPESTATUS[0]}' \
+  "$header\n0\n" "" ""
+
+# Point glibc's real getutxent() at a private file for this process only.
+if command -v cc >/dev/null && ldd "$C" 2>/dev/null | grep -q 'libc\.so\.6'; then
+  cc -shared -fPIC -x c -o w.so - <<'EOF' || exit 1
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <utmpx.h>
+
+__attribute__((constructor)) static void setup(void)
+{
+  struct utmpx rows[] = {
+    {.ut_type = LOGIN_PROCESS, .ut_user = "waiting"},
+    {.ut_type = USER_PROCESS, .ut_user = "alice", .ut_line = "pts/1",
+     .ut_host = "host.test", .ut_tv.tv_sec = 946684800},
+    {.ut_type = DEAD_PROCESS, .ut_user = "gone"},
+    {.ut_type = USER_PROCESS, .ut_user = "bob", .ut_line = "tty2"}
+  };
+  unsigned n = atoi(getenv("W_ROWS") ?: "0");
+  FILE *fp = fopen("w.utmp", "wb");
+
+  if (!fp || n>sizeof(rows)/sizeof(*rows) || fwrite(rows, sizeof(*rows), n, fp)!=n
+      || fclose(fp) || utmpxname("w.utmp")) exit(1);
+}
+EOF
+else
+  SKIP=4
+fi
+
+fake() { TZ=UTC0 W_ROWS=$1 LD_PRELOAD=./w.so "$C"; echo $?; }
+alice="alice    pts/1     Sat Jan  1 00:00:00 2000 (host.test)"
+bob="bob      tty2      Thu Jan  1 00:00:00 1970 ( )"
+testing "empty utmp" "fake 0" "$header\n0\n" "" ""
+testing "skip LOGIN_PROCESS" "fake 1" "$header\n0\n" "" ""
+testing "one remote login" "fake 2" "$header\n$alice\n0\n" "" ""
+testing "users around DEAD_PROCESS" "fake 4" "$header\n$alice\n$bob\n0\n" "" ""
+rm -f w.so w.utmp

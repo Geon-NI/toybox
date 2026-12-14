@@ -4,24 +4,26 @@
  *
  * see http://pubs.opengroup.org/onlinepubs/9699919799/utilities/ipcs.html
 
-USE_IPCS(NEWTOY(ipcs, "acptulsqmi#", TOYFLAG_USR|TOYFLAG_BIN))
+USE_IPCS(NEWTOY(ipcs, ">0acptulsqmi:[-cptul]", TOYFLAG_USR|TOYFLAG_BIN))
 
 config IPCS
   bool "ipcs"
   default n
   help
-    usage: ipcs [[-smq] -i shmid] | [[-asmq] [-tcplu]]
+    usage: ipcs [-asmq] [-tcplu] | ipcs {-m|-q|-s} -i ID
 
-    -i Show specific resource
+    -i Show one resource by ID (requires exactly one of -m, -q, -s)
+
     Resource specification:
     -a All (default)
     -m Shared memory segments
     -q Message queues
     -s Semaphore arrays
-    Output format:
+
+    Output format (last one wins):
     -c Creator
     -l Limits
-    -p Pid
+    -p Process IDs (shared memory and message queues)
     -t Time
     -u Summary
 */
@@ -33,115 +35,119 @@ config IPCS
 #include <sys/sem.h>
 #include <sys/msg.h>
 
+// glibc only exposes this Linux command with _GNU_SOURCE.
+#ifndef IPC_INFO
+#define IPC_INFO 3
+#endif
+
 GLOBALS(
-  int id;
+  char *i;
 )
 
-//used many times, so good to paste it
-#define flag(x) (toys.optflags & FLAG_ ## x)
-
-union semun { //man says declare it yourself
-  int              val;
+union semun {
   struct semid_ds *buf;
-  unsigned short  *array;
-  struct seminfo  *__buf;
+  struct seminfo *__buf;
 };
 
-static void show_msg_id(void)
+// Print each field before ctime() reuses its static buffer.
+static char *ipc_time(time_t t, int brief)
 {
-  struct msqid_ds buf;
-  int ret;
+  char *s = t ? ctime(&t) : 0;
 
-  if ((ret = msgctl(TT.id, IPC_STAT, &buf)) < 0) {
-    perror_msg("msgctl");
-    return;
-  }
-
-#define ipcperm buf.msg_perm
-
-  printf("\nMessage Queue msqid=%d\n"
-      "uid=%d\tgid=%d\tcuid=%d\tcgid=%d\tmode=%#o\n",
-      TT.id, ipcperm.uid, ipcperm.gid, ipcperm.cuid, ipcperm.cgid,ipcperm.mode);
-  printf ("cbytes=%ld\tqbytes=%ld\tqnum=%ld\tlspid=%d\tlrpid=%d\n",
-      (long) buf.msg_cbytes, (long) buf.msg_qbytes,
-      (long) buf.msg_qnum, buf.msg_lspid, buf.msg_lrpid);
-
-  printf("send_time=%-26.24s\nrcv_time=%-26.24s\nchange_time=%-26.24s\n\n",
-      buf.msg_stime ? ctime(&buf.msg_stime) : "Not set",
-      buf.msg_rtime ? ctime(&buf.msg_rtime) : "Not set",
-      buf.msg_ctime ? ctime(&buf.msg_ctime) : "Not set");
-#undef ipcperm
+  return s ? s+(brief ? 4 : 0) : "Not set";
 }
 
-static void show_sem_id(void)
+static void show_times(time_t first, time_t second, time_t change)
+{
+  time_t times[] = {first, second, change};
+  int i;
+
+  for (i = 0; i<ARRAY_LEN(times); i++) printf(" %-20.16s", ipc_time(times[i], 1));
+  xputc('\n');
+}
+
+static void show_perm(struct ipc_perm *p)
+{
+  char *space = FLAG(s) ? "\t " : "\t";
+
+  printf("uid=%u%sgid=%u%scuid=%u%scgid=%u", p->uid, space, p->gid, space,
+    p->cuid, space, p->cgid);
+  if (FLAG(q)) printf("\tmode=%#o\n", p->mode);
+  else printf("\nmode=%#o%saccess_perms=%#o\n", p->mode,
+    FLAG(s) ? ", " : "\t", p->mode & 0777);
+}
+
+static void show_msg_id(int id)
+{
+  struct msqid_ds buf;
+
+  if (msgctl(id, IPC_STAT, &buf)<0) perror_exit("msgctl %d", id);
+
+  printf("\nMessage Queue msqid=%d\n", id);
+  show_perm(&buf.msg_perm);
+  printf("cbytes=%lu\tqbytes=%lu\tqnum=%lu\tlspid=%d\tlrpid=%d\n",
+    (unsigned long)buf.msg_cbytes, (unsigned long)buf.msg_qbytes,
+    (unsigned long)buf.msg_qnum, buf.msg_lspid, buf.msg_lrpid);
+  printf("send_time=%-26.24s\n", ipc_time(buf.msg_stime, 0));
+  printf("rcv_time=%-26.24s\n", ipc_time(buf.msg_rtime, 0));
+  printf("change_time=%-26.24s\n", ipc_time(buf.msg_ctime, 0));
+  xputc('\n');
+}
+
+static void show_sem_id(int id)
 {
   struct semid_ds buf;
-  union semun n;
-  int ret, i;
+  union semun u = {.buf = &buf};
+  int i;
 
-  n.buf = &buf;
-  if ((ret = semctl(TT.id, 0, IPC_STAT, n)) < 0) {
-    perror_msg("semctl");
-    return;
-  }
+  if (semctl(id, 0, IPC_STAT, u)<0) perror_exit("semctl %d", id);
 
-#define ipcperm buf.sem_perm
-  printf("\nSemaphore Array semid=%d\n"
-      "uid=%d\t gid=%d\t cuid=%d\t cgid=%d\n"
-      "mode=%#o, access_perms=%#o\n"
-      "nsems = %ld\n"
-      "otime = %-26.24s\n",
-      TT.id,
-      ipcperm.uid, ipcperm.gid, ipcperm.cuid, ipcperm.cgid,
-      ipcperm.mode, ipcperm.mode & 0777,
-      (long) buf.sem_nsems,
-      buf.sem_otime ? ctime(&buf.sem_otime) : "Not set");
-  printf("ctime = %-26.24s\n"
-      "%-10s %-10s %-10s %-10s %-10s\n",
-      ctime(&buf.sem_ctime),
-      "semnum", "value", "ncount", "zcount", "pid");
-#undef ipcperm
+  printf("\nSemaphore Array semid=%d\n", id);
+  show_perm(&buf.sem_perm);
+  printf("nsems = %lu\n", (unsigned long)buf.sem_nsems);
+  printf("otime = %-26.24s\n", ipc_time(buf.sem_otime, 0));
+  printf("ctime = %-26.24s\n", ipc_time(buf.sem_ctime, 0));
+  printf("%-10s %-10s %-10s %-10s %-10s\n",
+    "semnum", "value", "ncount", "zcount", "pid");
 
-  for (i = 0; i < buf.sem_nsems; i++) {
+  for (i = 0; i<buf.sem_nsems; i++) {
     int val, nc, zc, pid;
-    val = semctl(TT.id, i, GETVAL, n);
-    nc = semctl(TT.id, i, GETNCNT, n);
-    zc = semctl(TT.id, i, GETZCNT, n);
-    pid = semctl(TT.id, i, GETPID, n);
-    if (val < 0 || nc < 0 || zc < 0 || pid < 0)
-      perror_exit("semctl");
+
+    if ((val = semctl(id, i, GETVAL))<0 || (nc = semctl(id, i, GETNCNT))<0 ||
+        (zc = semctl(id, i, GETZCNT))<0 || (pid = semctl(id, i, GETPID))<0)
+      perror_exit("semctl %d", id);
     printf("%-10d %-10d %-10d %-10d %-10d\n", i, val, nc, zc, pid);
   }
   xputc('\n');
 }
 
-static void show_shm_id(void)
+static void show_shm_id(int id)
 {
   struct shmid_ds buf;
-  int ret;
 
-  if ((ret = shmctl(TT.id, IPC_STAT, &buf)) < 0) {
-    perror_msg("shmctl");
-    return;
-  }
+  if (shmctl(id, IPC_STAT, &buf)<0) perror_exit("shmctl %d", id);
 
-#define ipcperm buf.shm_perm
+  printf("\nShared memory Segment shmid=%d\n", id);
+  show_perm(&buf.shm_perm);
+  printf("bytes=%zu\tlpid=%d\tcpid=%d\tnattch=%lu\n",
+    buf.shm_segsz, buf.shm_lpid, buf.shm_cpid, (unsigned long)buf.shm_nattch);
+  printf("att_time=%-26.24s\n", ipc_time(buf.shm_atime, 0));
+  printf("det_time=%-26.24s\n", ipc_time(buf.shm_dtime, 0));
+  printf("change_time=%-26.24s\n", ipc_time(buf.shm_ctime, 0));
+  xputc('\n');
+}
 
-  printf("\nShared memory Segment shmid=%d\n"
-      "uid=%d\tgid=%d\tcuid=%d\tcgid=%d\n"
-      "mode=%#o\taccess_perms=%#o\n"
-      "bytes=%ld\tlpid=%d\tcpid=%d\tnattch=%ld\n",
-      TT.id,
-      ipcperm.uid, ipcperm.gid, ipcperm.cuid, ipcperm.cgid,
-      ipcperm.mode, (ipcperm.mode & 0777),
-      (long) buf.shm_segsz, buf.shm_lpid, buf.shm_cpid,
-      (long) buf.shm_nattch);
-  printf("att_time=%-26.24s\n",
-      buf.shm_atime ? ctime(&buf.shm_atime) : "Not set");
-  printf("det_time=%-26.24s\n",
-      buf.shm_dtime ? ctime(&buf.shm_dtime) : "Not set");
-  printf("change_time=%-26.24s\n\n", ctime(&buf.shm_ctime));
-#undef ipcperm
+static void show_creators(int id, struct ipc_perm *p)
+{
+  printf("%-10d %-10o", id, p->mode & 0777);
+  printf(" %-10s %-10s", getusername(p->cuid), getgroupname(p->cgid));
+  printf(" %-10s %-10s\n", getusername(p->uid), getgroupname(p->gid));
+}
+
+static void show_owner(int id, struct ipc_perm *p, int width)
+{
+  if (!FLAG(t) && !FLAG(p)) printf("0x%08x ", (unsigned)p->__key);
+  printf("%-*d %-10.10s", width, id, getusername(p->uid));
 }
 
 static void shm_array(void)
@@ -150,30 +156,12 @@ static void shm_array(void)
   struct shminfo ipc_buf;
   struct shmid_ds buf;
   int max_nr, i, shmid;
-  struct passwd *pw;
-  struct group *gr;
 
-  if ((max_nr = shmctl(0, SHM_INFO, (struct shmid_ds*)&shm_buf)) < 0) {
-    perror_msg("kernel not configured for shared memory");
-    return;
-  }
-
-  if (flag(u)) {
-    printf("------ Shared Memory Status --------\n");
-    printf("segments allocated %d\n"
-        "pages allocated %ld\n"
-        "pages resident  %ld\n"
-        "pages swapped   %ld\n"
-        "Swap performance: %ld attempts\t%ld successes\n",
-        shm_buf.used_ids,
-        shm_buf.shm_tot,
-        shm_buf.shm_rss,
-        shm_buf.shm_swp,
-        shm_buf.swap_attempts, shm_buf.swap_successes);
-    return;
-  }
-  if (flag(l)) {
-    if ((shmctl(0, 3, (struct shmid_ds*)&ipc_buf)) < 0) return; //IPC_INFO
+  if (FLAG(l)) {
+    if (shmctl(0, IPC_INFO, (struct shmid_ds *)&ipc_buf)<0) {
+      perror_msg("shmctl IPC_INFO");
+      return;
+    }
     printf("------ Shared Memory Limits --------\n");
     printf("max number of segments = %lu\n"
         "max seg size (kbytes) = %lu\n"
@@ -186,15 +174,34 @@ static void shm_array(void)
     return;
   }
 
-  if (flag(t)) {
+  if ((max_nr = shmctl(0, SHM_INFO, (struct shmid_ds *)&shm_buf))<0) {
+    perror_msg("shmctl SHM_INFO");
+    return;
+  }
+
+  if (FLAG(u)) {
+    printf("------ Shared Memory Status --------\n");
+    printf("segments allocated %d\n"
+        "pages allocated %lu\n"
+        "pages resident  %lu\n"
+        "pages swapped   %lu\n"
+        "Swap performance: %lu attempts\t%lu successes\n",
+        shm_buf.used_ids,
+        shm_buf.shm_tot,
+        shm_buf.shm_rss,
+        shm_buf.shm_swp,
+        shm_buf.swap_attempts, shm_buf.swap_successes);
+    return;
+  }
+  if (FLAG(t)) {
     printf("------ Shared Memory Attach/Detach/Change Times --------\n");
     printf("%-10s %-10s %-20s %-20s %-20s\n",
         "shmid", "owner", "attached", "detached", "changed");
-  } else if (flag(p)) {
+  } else if (FLAG(p)) {
     printf("------ Shared Memory Creator/Last-op --------\n");
     printf("%-10s %-10s %-10s %-10s\n",
         "shmid", "owner", "cpid", "lpid");
-  } else if (flag(c)) {
+  } else if (FLAG(c)) {
     printf("------ Shared Memory Segment Creators/Owners --------\n");
     printf("%-10s %-10s %-10s %-10s %-10s %-10s\n",
         "shmid", "perms", "cuid", "cgid", "uid", "gid");
@@ -205,44 +212,20 @@ static void shm_array(void)
         "status");
   }
 
-  for (i = 0; i <= max_nr; i++) {
-    if ((shmid = shmctl(i, SHM_STAT, &buf)) < 0 ) continue;
-    if (flag(t)) {
-      if ((pw = getpwuid(buf.shm_perm.uid)))
-        printf("%-10d %-10.10s", shmid, pw->pw_name);
-      else printf("%-10d %-10.10d", shmid, buf.shm_perm.uid);
-      printf(" %-20.16s", buf.shm_atime
-          ? ctime(&buf.shm_atime) + 4 : "Not set");
-      printf(" %-20.16s", buf.shm_dtime
-          ? ctime(&buf.shm_dtime) + 4 : "Not set");
-      printf(" %-20.16s\n", buf.shm_ctime
-          ? ctime(&buf.shm_ctime) + 4 : "Not set");
-    } else if (flag(p)) {
-      if ((pw = getpwuid(buf.shm_perm.uid)))
-        printf("%-10d %-10.10s", shmid, pw->pw_name);
-      else printf("%-10d %-10.10d", shmid, buf.shm_perm.uid);
-      printf(" %-10d %-10d\n", buf.shm_cpid, buf.shm_lpid);
-    } else if (flag(c)) {
-      printf("%-10d %-10o", shmid, buf.shm_perm.mode & 0777);
-      if ((pw = getpwuid(buf.shm_perm.cuid))) printf(" %-10s", pw->pw_name);
-      else printf(" %-10d", buf.shm_perm.cuid);
-      if ((gr = getgrgid(buf.shm_perm.cgid))) printf(" %-10s", gr->gr_name);
-      else printf(" %-10d", buf.shm_perm.cgid);
-      if ((pw = getpwuid(buf.shm_perm.uid))) printf(" %-10s", pw->pw_name);
-      else printf(" %-10d", buf.shm_perm.uid);
-      if ((gr = getgrgid(buf.shm_perm.gid))) printf(" %-10s\n", gr->gr_name);
-      else printf(" %-10d\n", buf.shm_perm.gid);
-    } else {
-      printf("0x%08x ", buf.shm_perm.__key);
-      if ((pw = getpwuid(buf.shm_perm.uid)))
-        printf("%-10d %-10.10s", shmid, pw->pw_name);
-      else printf("%-10d %-10.10d", shmid, buf.shm_perm.uid);
-      printf(" %-10o %-10lu %-10ld %-6s %-6s\n", buf.shm_perm.mode & 0777,
-          (unsigned long) buf.shm_segsz,
-          (long) buf.shm_nattch,
-          buf.shm_perm.mode & SHM_DEST ? "dest" : " ",
-          buf.shm_perm.mode & SHM_LOCKED ? "locked" : " ");
+  for (i = 0; i<=max_nr; i++) {
+    if ((shmid = shmctl(i, SHM_STAT, &buf))<0) continue;
+    if (FLAG(c)) {
+      show_creators(shmid, &buf.shm_perm);
+      continue;
     }
+    show_owner(shmid, &buf.shm_perm, 10);
+    if (FLAG(t)) {
+      show_times(buf.shm_atime, buf.shm_dtime, buf.shm_ctime);
+    } else if (FLAG(p)) printf(" %-10d %-10d\n", buf.shm_cpid, buf.shm_lpid);
+    else printf(" %-10o %-10zu %-10lu %-6s %-6s\n", buf.shm_perm.mode & 0777,
+      buf.shm_segsz, (unsigned long)buf.shm_nattch,
+      buf.shm_perm.mode & SHM_DEST ? "dest" : " ",
+      buf.shm_perm.mode & SHM_LOCKED ? "locked" : " ");
   }
 }
 
@@ -250,30 +233,24 @@ static void sem_array(void)
 {
   struct seminfo info_buf;
   struct semid_ds buf;
-  union semun u;
-  int max_nr, i,semid;
-  struct passwd *pw;
-  struct group *gr;
+  union semun u = {.__buf = &info_buf};
+  int max_nr, i, semid;
 
-  u.array = (unsigned short *)&info_buf;
-  if ((max_nr = semctl(0, 0, SEM_INFO, u)) < 0) {
-    perror_msg("kernel is not configured for semaphores");
+  if (FLAG(p)) return;
+  if ((max_nr = semctl(0, 0, FLAG(l) ? IPC_INFO : SEM_INFO, u))<0) {
+    perror_msg("semctl");
     return;
   }
 
-
-  if (flag(u)) {
+  if (FLAG(u)) {
     printf("------ Semaphore Status --------\n");
     printf("used arrays = %d\n"
         "allocated semaphores = %d\n",
         info_buf.semusz, info_buf.semaem);
     return;
   }
-  if (flag(l)) {
+  if (FLAG(l)) {
     printf("------ Semaphore Limits --------\n");
-    u.array = (unsigned short *)&info_buf;
-    if ((semctl(0, 0, 3, u)) < 0) //IPC_INFO
-      return;
     printf("max number of arrays = %d\n"
         "max semaphores per array = %d\n"
         "max semaphores system wide = %d\n"
@@ -285,51 +262,32 @@ static void sem_array(void)
     return;
   }
 
-  if (flag(t)) {
+  if (FLAG(t)) {
     printf("------ Semaphore Operation/Change Times --------\n");
     printf("%-8s %-10s %-26.24s %-26.24s\n",
-        "shmid", "owner", "last-op", "last-changed");
-  } else if (flag(c)) {
-    printf("------ Semaphore %s --------\n", "Arrays Creators/Owners");
+        "semid", "owner", "last-op", "last-changed");
+  } else if (FLAG(c)) {
+    printf("------ Semaphore Arrays Creators/Owners --------\n");
     printf("%-10s %-10s %-10s %-10s %-10s %-10s\n",
         "semid", "perms", "cuid", "cgid", "uid", "gid");
-
-  } else if (flag(p)){
-    return;
   } else {
-    printf("------ Semaphore %s --------\n", "Arrays");
+    printf("------ Semaphore Arrays --------\n");
     printf("%-10s %-10s %-10s %-10s %-10s\n",
         "key", "semid", "owner", "perms", "nsems");
   }
 
-  for (i = 0; i <= max_nr; i++) {
-    u.buf = &buf;
-    if ((semid = semctl(i, 0, SEM_STAT, u)) < 0) continue;
-    pw = getpwuid(buf.sem_perm.uid);
-    if (flag(t)) {
-      if (pw) printf("%-8d %-10.10s", semid, pw->pw_name);
-      else printf("%-8d %-10d", semid, buf.sem_perm.uid);
-
-      printf("  %-26.24s", buf.sem_otime
-          ? ctime(&buf.sem_otime) : "Not set");
-      printf(" %-26.24s\n", buf.sem_ctime
-          ? ctime(&buf.sem_ctime) : "Not set");
-    } else if (flag(c)) {
-      printf("%-10d %-10o", semid, buf.sem_perm.mode & 0777);
-      if ((pw = getpwuid(buf.sem_perm.cuid))) printf(" %-10s", pw->pw_name);
-      else printf(" %-10d", buf.sem_perm.cuid);
-      if ((gr = getgrgid(buf.sem_perm.cgid))) printf(" %-10s", gr->gr_name);
-      else printf(" %-10d", buf.sem_perm.cgid);
-      if ((pw = getpwuid(buf.sem_perm.uid))) printf(" %-10s", pw->pw_name);
-      else printf(" %-10d", buf.sem_perm.uid);
-      if ((gr = getgrgid(buf.sem_perm.gid))) printf(" %-10s\n", gr->gr_name);
-      else printf(" %-10d\n", buf.sem_perm.gid);
+  u.buf = &buf;
+  for (i = 0; i<=max_nr; i++) {
+    if ((semid = semctl(i, 0, SEM_STAT, u))<0) continue;
+    if (FLAG(c)) show_creators(semid, &buf.sem_perm);
+    else if (FLAG(t)) {
+      show_owner(semid, &buf.sem_perm, 8);
+      printf("  %-26.24s", ipc_time(buf.sem_otime, 0));
+      printf(" %-26.24s\n", ipc_time(buf.sem_ctime, 0));
     } else {
-      printf("0x%08x ", buf.sem_perm.__key);
-      if (pw) printf("%-10d %-10.9s", semid, pw->pw_name);
-      else printf("%-10d %-9d", semid, buf.sem_perm.uid);
-      printf(" %-10o %-10ld\n", buf.sem_perm.mode & 0777,
-          (long) buf.sem_nsems);
+      show_owner(semid, &buf.sem_perm, 10);
+      printf(" %-10o %-10lu\n", buf.sem_perm.mode & 0777,
+        (unsigned long)buf.sem_nsems);
     }
   }
 }
@@ -339,24 +297,22 @@ static void msg_array(void)
   struct msginfo info_buf;
   struct msqid_ds buf;
   int max_nr, i, msqid;
-  struct passwd *pw;
-  struct group *gr;
 
-  if ((max_nr = msgctl(0, MSG_INFO, (struct msqid_ds*)&info_buf)) < 0) {
-    perror_msg("kernel not configured for message queue");
+  max_nr = msgctl(0, FLAG(l) ? IPC_INFO : MSG_INFO, (struct msqid_ds *)&info_buf);
+  if (max_nr<0) {
+    perror_msg("msgctl");
     return;
   }
 
-  if (flag(u)) {
-    printf("------ Message%s --------\n", "s: Status");
+  if (FLAG(u)) {
+    printf("------ Messages: Status --------\n");
     printf("allocated queues = %d\n"
         "used headers = %d\n"
         "used space = %d bytes\n",
         info_buf.msgpool, info_buf.msgmap, info_buf.msgtql);
     return;
   }
-  if (flag(l)) {
-    if ((msgctl(0, 3, (struct msqid_ds*)&info_buf)) < 0) return; //IPC_INFO
+  if (FLAG(l)) {
     printf("------ Messages: Limits --------\n");
     printf("max queues system wide = %d\n"
         "max size of message (bytes) = %d\n"
@@ -365,82 +321,69 @@ static void msg_array(void)
     return;
   }
 
-  if (flag(t)) {
-    printf("------ Message%s --------\n", " Queues Send/Recv/Change Times");
+  if (FLAG(t)) {
+    printf("------ Message Queues Send/Recv/Change Times --------\n");
     printf("%-8s %-10s %-20s %-20s %-20s\n",
         "msqid", "owner", "send", "recv", "change");
-  } else if (flag(p)) {
-    printf("------ Message%s --------\n", " Queues PIDs");
+  } else if (FLAG(p)) {
+    printf("------ Message Queues PIDs --------\n");
     printf("%-10s %-10s %-10s %-10s\n",
         "msqid", "owner", "lspid", "lrpid");
-  } else if (flag(c)) {
-    printf("------ Message%s --------\n", " Queues: Creators/Owners");
+  } else if (FLAG(c)) {
+    printf("------ Message Queues: Creators/Owners --------\n");
     printf("%-10s %-10s %-10s %-10s %-10s %-10s\n",
         "msqid", "perms", "cuid", "cgid", "uid", "gid");
   } else {
-    printf("------ Message%s --------\n", " Queues");
+    printf("------ Message Queues --------\n");
     printf("%-10s %-10s %-10s %-10s %-12s %-12s\n",
         "key", "msqid", "owner", "perms", "used-bytes", "messages");
   }
 
-  for (i = 0; i <= max_nr; i++) {
-    if ((msqid = msgctl(i, MSG_STAT, &buf)) < 0 ) continue;
-    pw = getpwuid(buf.msg_perm.uid);
-    if (flag(t)) {
-      if (pw) printf("%-8d %-10.10s", msqid, pw->pw_name);
-      else printf("%-8d %-10d", msqid, buf.msg_perm.uid);
-      printf(" %-20.16s", buf.msg_stime
-          ? ctime(&buf.msg_stime) + 4 : "Not set");
-      printf(" %-20.16s", buf.msg_rtime
-          ? ctime(&buf.msg_rtime) + 4 : "Not set");
-      printf(" %-20.16s\n", buf.msg_ctime
-          ? ctime(&buf.msg_ctime) + 4 : "Not set");
-    } else if (flag(p)) {
-      if (pw) printf("%-8d %-10.10s", msqid, pw->pw_name);
-      else printf("%-8d %-10d", msqid, buf.msg_perm.uid);
-      printf("  %5d     %5d\n", buf.msg_lspid, buf.msg_lrpid);
-    } else if (flag(c)) {
-      printf("%-10d %-10o", msqid, buf.msg_perm.mode & 0777);
-      if ((pw = getpwuid(buf.msg_perm.cuid))) printf(" %-10s", pw->pw_name);
-      else printf(" %-10d", buf.msg_perm.cuid);
-      if ((gr = getgrgid(buf.msg_perm.cgid))) printf(" %-10s", gr->gr_name);
-      else printf(" %-10d", buf.msg_perm.cgid);
-      if ((pw = getpwuid(buf.msg_perm.uid))) printf(" %-10s", pw->pw_name);
-      else printf(" %-10d", buf.msg_perm.uid);
-      if ((gr = getgrgid(buf.msg_perm.gid))) printf(" %-10s\n", gr->gr_name);
-      else printf(" %-10d\n", buf.msg_perm.gid);
-    } else {
-      printf("0x%08x ", buf.msg_perm.__key);
-      if (pw) printf("%-10d %-10.10s", msqid, pw->pw_name);
-      else printf("%-10d %-10d", msqid, buf.msg_perm.uid);
-      printf(" %-10o %-12ld %-12ld\n", buf.msg_perm.mode & 0777,
-          (long) buf.msg_cbytes, (long) buf.msg_qnum);
+  for (i = 0; i<=max_nr; i++) {
+    if ((msqid = msgctl(i, MSG_STAT, &buf))<0) continue;
+    if (FLAG(c)) {
+      show_creators(msqid, &buf.msg_perm);
+      continue;
     }
+    show_owner(msqid, &buf.msg_perm, FLAG(t) || FLAG(p) ? 8 : 10);
+    if (FLAG(t)) show_times(buf.msg_stime, buf.msg_rtime, buf.msg_ctime);
+    else if (FLAG(p)) printf("  %5d     %5d\n", buf.msg_lspid, buf.msg_lrpid);
+    else printf(" %-10o %-12lu %-12lu\n", buf.msg_perm.mode & 0777,
+      (unsigned long)buf.msg_cbytes, (unsigned long)buf.msg_qnum);
   }
 }
 
 void ipcs_main(void)
 {
-  if (flag(i)) {
-    if (flag(m)) show_shm_id();
-    else if (flag(s)) show_sem_id();
-    else if (flag(q)) show_msg_id();
-    else help_exit(0);
+  int types = FLAG(m)+FLAG(s)+FLAG(q);
+
+  if (FLAG(i)) {
+    char *end;
+    long long id = estrtol(TT.i, &end, !strncasecmp(TT.i, "0x", 2) ? 16 : 10);
+
+    if (types!=1 || FLAG(a) || FLAG(c) || FLAG(p) || FLAG(t) ||
+        FLAG(l) || FLAG(u))
+      help_exit("-i needs one resource type and no output format");
+    if (errno || end==TT.i || *end || isspace(*TT.i) || *TT.i=='-' || id>INT_MAX)
+      error_exit("invalid id: %s", TT.i);
+    if (FLAG(m)) show_shm_id(id);
+    else if (FLAG(s)) show_sem_id(id);
+    else show_msg_id(id);
     return;
   }
 
-  if (!(flag(m) || flag(s) || flag(q)) || flag(a)) toys.optflags |= (FLAG_m|FLAG_s|FLAG_q);
+  if (!types || FLAG(a)) toys.optflags |= FLAG_m|FLAG_s|FLAG_q;
 
   xputc('\n');
-  if (flag(m)) {
+  if (FLAG(m)) {
     shm_array();
     xputc('\n');
   }
-  if (flag(s)) {
+  if (FLAG(s)) {
     sem_array();
     xputc('\n');
   }
-  if (flag(q)) {
+  if (FLAG(q)) {
     msg_array();
     xputc('\n');
   }
