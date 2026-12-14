@@ -5,7 +5,7 @@
 
 - 팀원: 김건우, 나주한
 - 저장소: https://github.com/Geon-NI/toybox (원본: https://github.com/landley/toybox)
-- 최종 갱신: 2026-11-26
+- 최종 갱신: 2026-12-14
 
 > 이 파일은 팀 포크 전용 문서입니다. 원본(upstream)에 PR 을 보낼 때는 포함하지 않습니다.
 
@@ -35,7 +35,7 @@ usage: fdstat [-tlLU] [-u USER] [-c NAME] [-w PERCENT] [-d SECONDS] [-n COUNT] [
 
 | 경로 | 내용 |
 |---|---|
-| `toys/pending/fdstat.c` | fdstat 본체 (현재 뼈대 + TODO) |
+| `toys/pending/fdstat.c` | fdstat 본체 |
 | `tests/fdstat.test` | fdstat 테스트 |
 | `FDSTAT.md` | 이 문서 |
 
@@ -164,21 +164,21 @@ PR 설명에 `Closes #이슈번호` 를 적으면 merge 될 때 이슈가 자동
 #### A1. fdstat 영역 A — 코드 100~150 / 테스트 40~70 · 이슈 [#2](https://github.com/Geon-NI/toybox/issues/2)
 | 상태 | 작업 | 내용 |
 |---|---|---|
-| ⬜ | `show_system` | `file-nr`, `file-max`, `nr_open` 파싱·출력 |
-| ⬜ | `fd_limit`, `check_warn` (`-w`) | `/proc/PID/limits` 의 `Max open files` 파싱(unlimited 처리), 사용률 경고 |
-| ⬜ | `-d` | `fdstat_main` 분기를 반복문으로 감싸고 직전 값 대비 변화량 출력 |
-| ⬜ | `check_leak` (`-L`) | PID 별 이력 저장(사라진 PID 정리), 연속 증가 판정 |
+| ✅ | `show_system` | `file-nr`, `file-max`, `nr_open` 파싱·출력 |
+| ✅ | `fd_limit`, `check_warn` (`-w`) | `/proc/PID/limits` 의 `Max open files` 파싱(unlimited 처리), 사용률 경고 |
+| ✅ | `-d` | `fdstat_main` 분기를 반복문으로 감싸고 직전 값 대비 변화량 출력 |
+| ✅ | `check_leak` (`-L`) | PID 별 이력 저장(사라진 PID 정리), 연속 증가 판정 |
 
 #### A2. `sysctl --system` ([#575](https://github.com/landley/toybox/issues/575)) — 코드 40~80 / 테스트 30~50 · 이슈 [#3](https://github.com/Geon-NI/toybox/issues/3)
 | 상태 | 작업 | 내용 |
 |---|---|---|
-| ⬜ | 구현 | `/etc/sysctl.d`, `/run/sysctl.d`, `/usr/lib/sysctl.d`, `/etc/sysctl.conf` 순서 처리, 같은 파일 이름은 우선순위 높은 쪽만. 기존 `-p` 코드 재사용 |
-| ⬜ | 테스트 신규 | 현재 `tests/sysctl.test` 없음 |
+| ✅ | 구현 | `/etc/sysctl.d`, `/run/sysctl.d`, `/usr/lib/sysctl.d`, `/etc/sysctl.conf` 순서 처리, 같은 파일 이름은 우선순위 높은 쪽만. 기존 `-p` 코드 재사용 |
+| ✅ | 테스트 신규 | `tests/sysctl.test` 19개. 쓰기 테스트는 `chroot` 안의 일반 파일만 사용 |
 
 #### A3. `envsubst` 신규 명령 ([#507](https://github.com/landley/toybox/issues/507)) — 120~200 · 이슈 [#4](https://github.com/Geon-NI/toybox/issues/4)
 | 상태 | 작업 | 내용 |
 |---|---|---|
-| ⬜ | 구현 + 테스트 | `$VAR`, `${VAR}` 치환, SHELL-FORMAT 인자로 대상 변수 제한, `-v`. 명령 치환 `$(...)` 은 실행하지 않음 |
+| ✅ | 구현 + 테스트 | `$VAR`, `${VAR}` 치환, SHELL-FORMAT 인자로 대상 변수 제한, `-v`. 명령 치환 `$(...)` 은 실행하지 않음 |
 
 #### A4. fuzzing 으로 발견된 메모리 오류 수정 — 건당 10~30 · 이슈 [#5](https://github.com/Geon-NI/toybox/issues/5)
 | 상태 | 이슈 | 대상 |
@@ -193,20 +193,24 @@ PR 설명에 `Closes #이슈번호` 를 적으면 merge 될 때 이슈가 자동
 ASAN 으로 재현 → 수정 → 같은 입력으로 회귀 테스트 추가.
 
 #### A5. `w` 테스트 신규 — 테스트 20~40 · 이슈 [#6](https://github.com/Geon-NI/toybox/issues/6)
+| 상태 | 작업 | 내용 |
+|---|---|---|
+| ✅ | 테스트 신규 | `tests/w.test` 8개. 가짜 utmp 파일로 로그인 사용자 줄과 필터링 확인 |
+
 
 #### A6. `ipcs` / `ipcrm` 정리 (`toys/pending/`) — 코드 120~200 / 테스트 50~80 · 이슈 [#7](https://github.com/Geon-NI/toybox/issues/7)
 `/proc/sysvipc/{shm,sem,msg}` 를 읽어 시스템 자원 사용량을 보여주는 명령으로, 영역 A 의 `show_system` 과 구조가 비슷하다.
 | 상태 | 작업 | 내용 |
 |---|---|---|
-| ⬜ | 정리 | `www/cleanup.html` 기준 정리 (`ipcs.c` 447줄, `ipcrm.c` 88줄), 중복 출력 코드 통합, 옵션·에러 처리 수정 |
-| ⬜ | 테스트 신규 | 현재 `tests/ipcs.test` 없음. `ipcs -l` 한도 출력, `ipcrm` 잘못된 ID 에러 등 |
+| ✅ | 정리 | `www/cleanup.html` 기준 정리 (`ipcs.c` 447줄, `ipcrm.c` 88줄), 중복 출력 코드 통합, 옵션·에러 처리 수정 |
+| ✅ | 테스트 신규 | `tests/ipcs.test` 27개, `tests/ipcrm.test` 28개. `unshare -i` 로 IPC 네임스페이스를 분리해 실행 |
 
 #### A7. `ulimit` / `prlimit` 테스트 신규 (`toys/posix/ulimit.c`) — 테스트 40~70 · 이슈 [#8](https://github.com/Geon-NI/toybox/issues/8)
 fdstat 의 `fd_limit()` 이 읽는 RLIMIT_NOFILE 을 설정하는 명령이라 영역 A 와 직접 연결된다.
 | 상태 | 작업 | 내용 |
 |---|---|---|
-| ⬜ | 테스트 신규 | `ulimit -n` 조회·변경, `prlimit` 로 다른 프로세스 한도 조회, 설정 후 `/proc/PID/limits` 및 `fdstat PID` 결과와 일치하는지 확인 |
-| ⬜ | 발견 시 수정 | 테스트 중 발견한 버그는 별도 PR 로 수정 |
+| ✅ | 테스트 신규 | `tests/ulimit.test` 27개. `ulimit`·`prlimit`·`/proc/PID/limits`·`fdstat` 의 한도 값 일치 확인 |
+| ✅ | 발견 시 수정 | `ulimit` 이 `u` 로 시작하는 아무 값이나 unlimited 로 받던 버그 (#35). fdstat 의 soft limit 0 표시는 [#36](https://github.com/Geon-NI/toybox/issues/36) |
 
 ---
 
