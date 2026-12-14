@@ -70,7 +70,11 @@ toybox 전체 구조는 [`www/code.html`](www/code.html), 코드 정리 기준�
 
 ## 3. 빌드와 테스트
 
+처음 복제했거나 ZIP을 푼 직후에는 `make defconfig`로 개별 명령의 빌드 대상을 먼저 생성합니다.
+이미 설정한 작업 폴더에서는 기존 설정을 유지하고 다음 줄부터 실행합니다.
+
 ```sh
+make defconfig           # 최초 설정
 make fdstat              # fdstat 하나만 단독 빌드 (./fdstat 생성, 커밋하지 말 것)
 ./fdstat --help
 make test_fdstat         # tests/fdstat.test 실행
