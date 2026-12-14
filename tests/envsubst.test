@@ -1,0 +1,55 @@
+#!/bin/bash
+
+[ -f testing.sh ] && . testing.sh
+
+export TB_A=red TB_B=blue TB_EMPTY= _Tb9=ok TB_REF='$TB_A'
+unset TB_MISSING TB_A9
+
+testcmd "simple" "" "color=red\n" "" 'color=$TB_A\n'
+testcmd "braces" "" "red9" "" '${TB_A}9'
+testcmd "unset" "" "[]" "" '[$TB_MISSING]'
+testcmd "empty value" "" "[]" "" '[${TB_EMPTY}]'
+testcmd "adjacent" "" "redbluered" "" '$TB_A${TB_B}$TB_A'
+testcmd "identifier" "" "ok::red-é" "" '$_Tb9:$TB_A9:$TB_A-é'
+testcmd "non-ASCII" "" '$é redé ${TB_Aé}' "" '$é $TB_Aé ${TB_Aé}'
+testcmd "no recursive expansion" "" '$TB_A' "" '$TB_REF'
+testcmd "multiple lines" "" "red\n\nblue" "" '$TB_A\n\n$TB_B'
+testcmd "embedded NUL" "" 'x\0red\0blue' "" 'x\0$TB_A\0$TB_B'
+
+fmt='$TB_A $TB_A'
+testcmd "selected names" '"$fmt"' 'red:${TB_B}:$TB_B:red' "" \
+  '$TB_A:${TB_B}:$TB_B:${TB_A}'
+testcmd "braced format" "'\${TB_B}'" '$TB_A:blue' "" '$TB_A:$TB_B'
+testcmd "empty format" "''" '$TB_A${TB_B}' "" '$TB_A${TB_B}'
+testcmd "no names in format" "text" '$TB_MISSING' "" '$TB_MISSING'
+testcmd "selected unset" "'\$TB_MISSING'" '[$TB_A]' "" '[$TB_MISSING$TB_A]'
+testcmd "exact name only" "'\$TB_A'" '$TB_A9:red' "" '$TB_A9:$TB_A'
+printf -v fmt '$V%d ' {1..32}
+fmt+='$TB_B $TB_A'
+testcmd "many selected names" '"$fmt"' 'red:blue:$TB_REF' "" \
+  '$TB_A:$TB_B:$TB_REF'
+testcmd "end of options" "-- '-\$TB_B'" 'blue:$TB_A' "" '$TB_B:$TB_A'
+testcmd "-v preserves duplicates" "-v '\$TB_B \${TB_A} \$TB_B'" \
+  "TB_B\nTB_A\nTB_B\n" "" 'ignore $TB_MISSING'
+testcmd "--variables" "--variables '\${TB_MISSING} \$_Tb9'" \
+  "TB_MISSING\n_Tb9\n" "" ""
+testcmd "-v empty format" "-v ''" "" "" '$TB_A'
+testcmd "-v missing format" '-v 2>/dev/null; echo $?' "1\n" "" ""
+testcmd "too many arguments" 'a b 2>/dev/null; echo $?' "1\n" "" ""
+
+bad='$1 $? $$ $@ ${1} ${} ${TB_A:-default} ${TB_A'
+testcmd "invalid references" "" "$bad" "" "$bad"
+testcmd "-v invalid references" '-v "$bad"' "" "" ""
+testcmd "unmatched dollar" "" '$red $ ${' "" '$$TB_A $ ${'
+testcmd "nested references" "" '${TB_A:-blue} ${TB_Ared}' "" \
+  '${TB_A:-$TB_B} ${TB_A$TB_A}'
+literal='$(touch ran1) `touch ran2`'
+testcmd "no command execution" '; [ ! -e ran1 ] && [ ! -e ran2 ] || echo ran' \
+  "$literal" "" "$literal"
+testcmd "empty input" '; echo $?' "0\n" "" ""
+
+printf -v long '%065536d' 0
+testcmd "long line" "" "${long}red$long" "" "$long\${TB_A}$long"
+testcmd "long name" "" "[]red" "" "[\$TB_$long]\$TB_A"
+longfmt="\$TB_$long"
+testcmd "long name in format" '-v "$longfmt"' "TB_$long\n" "" ""
