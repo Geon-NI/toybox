@@ -4,7 +4,7 @@
 
 #testing "name" "command" "result" "infile" "stdin"
 
-# 옵션 검증 (지금도 통과해야 함)
+# 옵션 조합 검증
 testcmd "-n with PID" "-n 3 1 2>/dev/null || echo err" "err\n" "" ""
 testcmd "-L without -d" "-L 2>/dev/null || echo err" "err\n" "" ""
 testcmd "-w out of range" "-w 101 2>/dev/null || echo err" "err\n" "" ""
@@ -14,9 +14,6 @@ testcmd "-U with PID" "-U 1 2>/dev/null || echo err" "err\n" "" ""
 testcmd "-l without PID" "-l 2>/dev/null || echo err" "err\n" "" ""
 testcmd "-u without -n/-U" "-u root 2>/dev/null || echo err" "err\n" "" ""
 testcmd "-c without -n/-U" "-c sh 1 2>/dev/null || echo err" "err\n" "" ""
-
-# TODO(나주한): 시스템 모드 출력, -w 경고, -d 반복, -L 누수 감지
-#   예: 셸에서 FD 를 하나씩 더 열면서 -d 1 -L 로 감지되는지 확인
 
 # PID 모드 (B1)
 # 테스트 명령은 서브셸에서 돌기 때문에 $$ 대신 $BASHPID 로 "지금 이 셸" 을 가리킨다.
